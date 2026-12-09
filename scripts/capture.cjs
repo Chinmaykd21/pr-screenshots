@@ -1,0 +1,222 @@
+// Usage: node capture.cjs <before|after> <base-url>
+//        node capture.cjs --probe     (check that a Playwright library and a browser can be found)
+// Reads $OUT_DIR/spec.json (default /out), writes $OUT_DIR/<phase>-<name>.png: one browser screen at
+// the shot's viewport, as a visitor sees it, opened at the top or scrolled to the shot's area.
+//
+// Playwright library: the first of playwright, playwright-core, @playwright/test found from the
+// folders in $PW_SEARCH (the project, then the skill's cache), else the normal require path.
+// Browser: $PW_EXECUTABLE, else Playwright's own Chromium, else an installed Chrome, Chromium,
+// Edge or Brave. Nothing is downloaded here.
+const fs = require('fs');
+const path = require('path');
+
+const OUT = process.env.OUT_DIR || '/out';
+
+function loadPlaywright() {
+  const dirs = (process.env.PW_SEARCH || '').split(path.delimiter).filter(Boolean);
+  for (const name of ['playwright', 'playwright-core', '@playwright/test']) {
+    for (const dir of [...dirs, null]) {
+      try { return require(dir ? require.resolve(name, { paths: [dir] }) : name); } catch {}
+    }
+  }
+  return null;
+}
+
+function installedBrowsers() {
+  const home = require('os').homedir();
+  if (process.platform === 'darwin') {
+    const apps = [
+      'Google Chrome.app/Contents/MacOS/Google Chrome',
+      'Chromium.app/Contents/MacOS/Chromium',
+      'Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      'Brave Browser.app/Contents/MacOS/Brave Browser',
+    ];
+    return apps.flatMap(a => [`/Applications/${a}`, `${home}/Applications/${a}`]);
+  }
+  if (process.platform === 'win32') {
+    const roots = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean);
+    const exes = ['Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe', 'Chromium/Application/chrome.exe'];
+    return roots.flatMap(r => exes.map(e => path.join(r, e)));
+  }
+  return ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser']
+    .flatMap(n => [`/usr/bin/${n}`, `/usr/local/bin/${n}`, `/snap/bin/${n}`]);
+}
+
+async function launch(pw) {
+  const { chromium } = pw;
+  if (process.env.PW_EXECUTABLE) return { browser: await chromium.launch({ executablePath: process.env.PW_EXECUTABLE }), name: process.env.PW_EXECUTABLE };
+  try { return { browser: await chromium.launch(), name: "Playwright's Chromium" }; } catch {}
+  for (const p of installedBrowsers()) {
+    if (!fs.existsSync(p)) continue;
+    try { return { browser: await chromium.launch({ executablePath: p }), name: p }; } catch {}
+  }
+  throw new Error('no browser found: install Google Chrome (or Chromium/Edge), or set PW_EXECUTABLE to one');
+}
+
+// Dev servers draw their own tools on the page (Nuxt DevTools pill and its install prompt, Vue
+// inspector, Next.js indicator, Astro toolbar). A visitor never sees them, so they are hidden in
+// every shot: known selectors, plus any top-level element whose tag or id names dev tools.
+const DEV_OVERLAYS = [
+  '#nuxt-devtools-container', 'nuxt-devtools-frame', 'devframes-onboard', '#__vue-devtools-container__',
+  '#__vue-inspector-container__', 'vue-inspector', 'nextjs-portal', '#__next-build-watcher',
+  'astro-dev-toolbar', '#svelte-inspector-host',
+];
+async function hideOverlays(page, extra) {
+  // `hide` (optional, per shot): selectors to remove, such as a cookie banner covering the change.
+  const css = [...DEV_OVERLAYS, ...[].concat(extra || [])].join(',\n');
+  await page.addStyleTag({ content: `${css} { display: none !important; }` }).catch(() => {});
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll('body > *')) {
+      if (/devtools|devframe|dev-toolbar|vue-inspector|svelte-inspector|nextjs-portal/i.test(`${el.tagName} ${el.id}`)) el.style.setProperty('display', 'none', 'important');
+    }
+  }).catch(() => {});
+}
+
+// Load every picture before the shot. Pictures marked loading="lazy" are only fetched
+// once they sit near the screen, so a page opened at the top and shot whole (or a quick
+// scroll past them) shows an empty box where they belong: PR #346's footer logo was
+// never requested. Switch them to eager and wait until each one has arrived or failed.
+async function settleImages(page) {
+  await page.evaluate(async () => {
+    const imgs = [...document.images];
+    for (const img of imgs) if (img.loading === 'lazy') img.loading = 'eager';
+    await Promise.race([
+      Promise.all(imgs.map(img => img.complete ? null : new Promise(r => { img.addEventListener('load', r, { once: true }); img.addEventListener('error', r, { once: true }); }))),
+      new Promise(r => setTimeout(r, 15000)),
+    ]);
+    await document.fonts.ready;
+  });
+  return page.evaluate(() => [...document.images].filter(i => i.complete && i.naturalWidth === 0 && i.currentSrc).map(i => i.currentSrc));
+}
+
+// Wait for the network to go quiet, but not forever: dev servers and some sites keep a
+// connection busy (polling, event streams), so "quiet" may never come.
+const settle = page => page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+
+async function closeBrowser(browser) {
+  await Promise.race([
+    browser.close(),
+    new Promise(resolve => setTimeout(resolve, 10000)),
+  ]);
+}
+
+function validateSpec(spec) {
+  const shots = Array.isArray(spec.shots) ? spec.shots : [];
+  const names = shots.map(shot => shot.name);
+  const duplicates = [...new Set(names.filter((name, i) => names.indexOf(name) !== i))];
+  if (duplicates.length) throw new Error(`duplicate shot names: ${duplicates.join(', ')}`);
+  for (const shot of shots) {
+    if (typeof shot.name !== 'string' || !/^[A-Za-z0-9-]+$/.test(shot.name)) throw new Error(`bad shot name: ${shot.name}`);
+    if (!Array.isArray(shot.viewport) || shot.viewport.length !== 2 || shot.viewport.some(n => typeof n !== 'number' || !Number.isFinite(n) || n <= 0)) {
+      throw new Error(`shot ${shot.name} needs "viewport": [positive width, positive height]`);
+    }
+  }
+}
+
+async function probe() {
+  const pw = loadPlaywright();
+  if (!pw) { console.log('no Playwright library found'); process.exit(3); }
+  try {
+    const { browser, name } = await launch(pw);
+    await closeBrowser(browser);
+    console.log(`ok\t${name}`);
+    process.exit(0);
+  } catch (e) { console.log(String(e.message || e).split('\n')[0]); process.exit(4); }
+}
+
+async function main() {
+  const [phase, baseUrl] = process.argv.slice(2);
+  const pw = loadPlaywright();
+  if (!pw) throw new Error('no Playwright library found');
+  const spec = JSON.parse(fs.readFileSync(`${OUT}/spec.json`, 'utf8'));
+  validateSpec(spec);
+  const { browser } = await launch(pw);
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(baseUrl);
+
+  // A dev server builds each page on its first visit and may reload it once while doing so.
+  // Visit each page once before any shot so the shots see the finished page.
+  if (local) {
+    const warm = await browser.newPage();
+    for (const p of new Set(spec.shots.map(s => s.path || '/'))) {
+      await warm.goto(new URL(p, baseUrl).toString(), { waitUntil: 'load', timeout: 120000 }).catch(() => {});
+      await settle(warm);
+    }
+    await warm.close();
+  }
+
+  let failures = 0;
+  for (const shot of spec.shots) {
+    const [width, height] = shot.viewport;
+    const areas = [].concat(shot.area || []);
+    const url = new URL(shot.path || '/', baseUrl).toString();
+    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: shot.scale || 1 });
+    const note = { phase, url, viewport: [width, height], found: false };
+    const file = `${OUT}/${phase}-${shot.name}.png`;
+    try {
+      const res = await page.goto(url, { waitUntil: 'load', timeout: 120000 });
+      await settle(page);
+      if (res && res.status() >= 400) throw new Error(`page returned HTTP ${res.status()}`);
+      if (phase === 'after' && shot.waitForText) {
+        await page.getByText(shot.waitForText).first().waitFor({ timeout: 60000 });
+      }
+      await hideOverlays(page, shot.hide);
+      await page.waitForTimeout(800);
+      const broken = await settleImages(page);
+      if (broken.length) note.brokenImages = broken;
+      if (shot.fullPage) {
+        // The whole page, top to bottom, for a side-by-side with a full-page mockup.
+        await hideOverlays(page, shot.hide);
+        await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
+        note.found = true;
+        note.fullPage = true;
+      } else {
+        const boxes = [];
+        for (const sel of areas) {
+          const loc = page.locator(sel).first();
+          if ((await loc.count()) === 0) continue;
+          const b = await loc.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top + scrollY, w: r.width, h: r.height };
+          });
+          if (b.w > 0 && b.h > 0) boxes.push(b);
+        }
+        if (boxes.length) {
+          // One browser screen, exactly what a visitor sees: menu bar and all.
+          // Opens at the top of the page; scrolls only when the area starts below the first screen.
+          const top = Math.min(...boxes.map(b => b.top));
+          const y = top < height * 0.6 ? 0 : Math.max(0, Math.floor(top - height * 0.2));
+          await page.evaluate(y => window.scrollTo(0, y), y);
+          await page.waitForTimeout(500);
+          await settleImages(page);
+          await hideOverlays(page, shot.hide);
+          await page.screenshot({ path: file, animations: 'disabled' });
+          note.found = true;
+          note.scrollY = y;
+        } else {
+          note.error = `area not found: ${areas.join(', ') || '(no area given)'}`;
+        }
+      }
+    } catch (e) {
+      const original = String(e.message || e).split('\n')[0];
+      if (original.includes('ERR_HTTP_RESPONSE_CODE_FAILURE')) {
+        try {
+          const retry = await page.request.get(url);
+          note.error = `page returned HTTP ${retry.status()}`;
+        } catch {
+          note.error = original;
+        }
+      } else {
+        note.error = original;
+      }
+    }
+    if (!note.found && phase === 'after') failures++;
+    fs.writeFileSync(`${OUT}/${phase}-${shot.name}.json`, JSON.stringify(note, null, 2));
+    console.log(`${phase} ${shot.name}: ${note.found ? 'ok' : note.error}`);
+    await page.close();
+  }
+  await closeBrowser(browser);
+  if (failures) console.log(`${failures} shot(s) had no after image`);
+  process.exit(0);
+}
+
+(process.argv[2] === '--probe' ? probe() : main()).catch(e => { console.log(String(e.message || e).split('\n')[0]); process.exit(1); });

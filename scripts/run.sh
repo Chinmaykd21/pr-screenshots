@@ -69,6 +69,7 @@ start_app() {
   ) < /dev/null > "$OUT_DIR/server-$1.log" 2>&1 &
   SERVER_PID=$!
   set +m
+  echo "$SERVER_PID" > "$OUT_DIR/server.pid"   # lets shoot.sh stop the app if it is itself stopped
   local deadline=$(( SECONDS + START_TIMEOUT )) code real_port
   while [ "$SECONDS" -lt "$deadline" ]; do
     code="$(status)"
@@ -97,6 +98,7 @@ stop_app() {
   for _ in $(seq 1 30); do kill -0 "$SERVER_PID" 2> /dev/null || break; sleep 1; done
   kill -KILL -- "-$SERVER_PID" 2> /dev/null || true
   SERVER_PID=""
+  rm -f "$OUT_DIR/server.pid"
   for _ in $(seq 1 15); do port_busy || return 0; sleep 1; done
 }
 trap stop_app EXIT

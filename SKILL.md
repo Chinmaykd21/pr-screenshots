@@ -12,17 +12,19 @@ Adds before/after screenshots to an open PR. Being called means the PR has UI ch
 - **Each image is one browser screen as a visitor sees it**, with the site's menu bar and everything around the page, nothing cropped, nothing drawn on it (no frame, border or caption). Before and after are separate images.
 - **Labels are PR text, never in an image.**
 - **Images never go in the repo.** They go to one secret gist per PR. Anyone with the link can view it.
-- **Ask once before any GitHub write.** Show the images and the exact section text, mention the gist is link-viewable, and get one yes for both the upload and the PR edit. Skip the ask only when this request says "no confirm"; even then, stop and ask if any image may show personal or private data.
+- **Ask once before any GitHub write.** Show the images and the exact section text, mention the gist is link-viewable, and get one yes for both the upload and the PR edit. If your agent's own safety check still blocks the upload after that yes, show the person the exact commands and let them run them. Skip the ask only when this request says "no confirm"; even then, stop and ask if any image may show personal or private data.
 - **Screenshots live only in the PR description**, never in a comment. Each round replaces the section.
 - **The round number is the one `upload.sh` prints.** Never count rounds yourself.
 
 Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Each script's header documents its flags and output. Needs `bash`, `git`, `curl`, `gh` (with `gist` scope), Node, an installed Chrome-family browser, and (start mode) the project's package manager. Nothing missing is installed for you: the run fails with the reason, and step 6 puts it in the PR.
 
+**Works in any agent** that can run shell commands (Claude Code, Codex and others). The run needs network access (GitHub, npm), a free local port, a browser it can launch, and writes to `/tmp` and `~/.cache/pr-screenshots` (falls back to the temp folder). In a sandboxed agent, ask the person for that access before you start rather than letting commands fail. One screenshot run per machine at a time. Never kill processes this run did not start; to stop a run, stop `shoot.sh` itself, which also stops its browser and app server.
+
 ## Inputs
 
 - **PR** number (and repo if not the current one).
 - **Pages**: each path with the area that changed (a selector, or plain words you turn into a selector by reading the code).
-- **Screen sizes**: desktop is always this machine's full screen as the browser sees it (macOS: `osascript -e 'tell application "Finder" to get bounds of window of desktop'`; never a fixed number). Add a phone size only when the change affects the phone layout (read the CSS breakpoints it touches).
+- **Screen sizes**: desktop is always this machine's full screen as the browser sees it (macOS: `osascript -e 'tell application "Finder" to get bounds of window of desktop'`; never a fixed number; if that command is blocked, ask the person for their screen size). Add a phone size only when the change affects the phone layout (read the CSS breakpoints it touches).
 - Optional: before/after URLs (links mode), labels (default: link host names in links mode, `Before (base branch)` / `After (this PR)` in start mode), start command and port.
 
 ## Steps
@@ -43,9 +45,11 @@ Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Eac
 - **Links** (under a minute): use URLs the caller gave.
   `bash "$SKILL_DIR"/scripts/shoot.sh --out "$OUT" --before-url URL --after-url URL` (omit `--before-url` for after only).
   If the caller wants links mode without an after URL, find the preview deploy for the PR's exact head commit (`gh pr view N --json headRefOid`, then `gh api "repos/O/R/deployments?sha=SHA"` and its statuses, PR comments, `gh pr checks`). Wait up to 10 minutes if it is building. No preview for that commit: use start mode and say so.
-- **Start** (default; a few minutes, run in the background): `git fetch` first, then
+- **Start** (default; several minutes): `git fetch` first, then
   `bash "$SKILL_DIR"/scripts/shoot.sh --out "$OUT" --repo "$PWD" --base origin/main --head HEAD --start 'CMD' --port 3000`.
   Work out the start command from `package.json`, the README or launch config; in a monorepo start the one app (e.g. `bun run --filter @scope/web dev -- --port $PORT`). Prefer build + preview when it runs locally. Pick a free port. Pass `--env-file` only if the app can't start without one.
+
+Start mode is a long command. Run it in the background if your agent can; otherwise give it a timeout of at least 15 minutes. Progress goes to `$OUT/run.log`; a quiet log is not a hang until `--timeout` (default 600s) has passed.
 
 Read the output lines (format in the `shoot.sh` header). `BEFORE-MISSING` with "not on the page before this change" is a real after-only shot; "could not be loaded" is a problem to fix. On `FAILED`, read `$OUT/run.log` and the install/server logs.
 

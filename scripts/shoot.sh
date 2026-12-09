@@ -7,6 +7,7 @@
 # Browser. This machine's Node drives an installed Chrome/Chromium/Edge/Brave (PW_EXECUTABLE overrides).
 #   Playwright comes from the project, else playwright-core is fetched once into ~/.cache/pr-screenshots.
 #   Nothing global is installed, no browser is downloaded. None found: FAILED naming what is missing.
+# Stopping. Stopping this script (TERM, INT, HUP) also stops the browser and the app server it started.
 # Cleanup. Each start deletes /tmp/pr-shots.* folders older than 3 days (runs that crashed or were not removed).
 # Start mode. Copies the code at merge-base(BASE, HEAD) into DIR/app (working copy untouched), installs,
 #   starts, shoots "before"; then a fresh HEAD copy reusing node_modules (reinstalls only if a lockfile or
@@ -27,6 +28,8 @@ set -euo pipefail
 PW_VERSION="1.59.1"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pr-screenshots"
+# Sandboxed agents may not allow writes to the home cache: fall back to the temp folder.
+{ mkdir -p "$CACHE" && [ -w "$CACHE" ]; } 2> /dev/null || CACHE="${TMPDIR:-/tmp}/pr-screenshots-cache"
 OUT="" BEFORE_URL="" AFTER_URL="" REPO="" BASE="" HEAD="" START="" PORT="" ENV_FILE="" TIMEOUT=600
 
 while [ $# -gt 0 ]; do
@@ -53,7 +56,7 @@ else
 fi
 find /tmp/ -maxdepth 1 -type d -name 'pr-shots.*' -mtime +3 ! -path "$OUT" -exec rm -rf {} + 2> /dev/null || true
 cp "$HERE/capture.cjs" "$HERE/run.sh" "$OUT/"
-rm -f "$OUT"/summary.tsv "$OUT"/before-*.png "$OUT"/after-*.png "$OUT"/before-*.json "$OUT"/after-*.json
+rm -f "$OUT"/server.pid "$OUT"/summary.tsv "$OUT"/before-*.png "$OUT"/after-*.png "$OUT"/before-*.json "$OUT"/after-*.json
 : > "$OUT/run.log"
 fail() { printf 'FAILED\t%s\n' "$1" | tee -a "$OUT/run.log"; exit 1; }
 
@@ -100,17 +103,32 @@ if [ -n "$REPO" ]; then
 fi
 
 export OUT_DIR="$OUT"
+# The run gets its own process group, so if this script is stopped (by the agent, a timeout or Ctrl-C),
+# the browser, run.sh and the app server it started are stopped too and the port is freed.
+CHILD=""
+stop_run() {
+  [ -f "$OUT/server.pid" ] && kill -TERM -- "-$(cat "$OUT/server.pid")" 2> /dev/null
+  [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2> /dev/null && wait "$CHILD" 2> /dev/null
+  CHILD=""
+}
+trap 'stop_run; fail "stopped before it finished"' INT TERM HUP
+set -m
 if [ -n "$REPO" ]; then
   rm -rf "$OUT/app" && mkdir -p "$OUT/app"
   git -C "$REPO" archive "$FORK" | tar -x -C "$OUT/app"
   APP_DIR="$OUT/app" HEAD_ARCHIVE="$OUT/head.tar" START_CMD="$START" APP_PORT="$PORT" START_TIMEOUT="$TIMEOUT" ENV_FILE="$ENV_FILE" \
-    bash "$OUT/run.sh" >> "$OUT/run.log" 2>&1
+    bash "$OUT/run.sh" >> "$OUT/run.log" 2>&1 &
 else
   {
     [ -z "$BEFORE_URL" ] || node "$OUT/capture.cjs" before "$BEFORE_URL"
     node "$OUT/capture.cjs" after "$AFTER_URL"
-  } >> "$OUT/run.log" 2>&1
+  } >> "$OUT/run.log" 2>&1 &
 fi
+CHILD=$!
+set +m
+wait "$CHILD"
+CHILD=""
+trap - INT TERM HUP
 set -e
 
 if [ -s "$OUT/summary.tsv" ]; then

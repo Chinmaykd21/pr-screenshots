@@ -39,3 +39,14 @@ Items found in testing that need more discussion before a fix.
 - Only exact, pixel-identical files match; animations or timestamps make most re-captures differ.
 - Is downloading and fingerprinting the gist's existing images worth the extra network work?
 - How to map a duplicate to the existing file name and link.
+
+## Public release
+
+**Goal.** Share the skill publicly (social post) once it is confirmed working locally in both Claude Code and Codex.
+
+**Gaps before release.**
+- Works the same in any agent that reads `SKILL.md` (Claude Code, Codex, others), not just Claude Code.
+- README install steps per agent (Claude Code: `~/.claude/skills/`; Codex and other agents: `~/.agents/skills/`), plus how to update and uninstall.
+- A short demo (before/after PR section) for the post.
+
+**Gate.** Discuss only after local runs pass in Claude Code and Codex.

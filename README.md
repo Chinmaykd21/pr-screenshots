@@ -16,7 +16,7 @@ For one project only, clone into that project's `.claude/skills/pr-screenshots`.
 
 ## Usage
 
-> Add screenshots to PR #123: the home page header, at 1440 and 390 wide.
+> Add screenshots to PR #123: the home page header.
 
 Or run `/pr-screenshots`. See `SKILL.md` for how it works.
 

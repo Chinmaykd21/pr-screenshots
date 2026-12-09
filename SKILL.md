@@ -22,7 +22,7 @@ Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Eac
 
 - **PR** number (and repo if not the current one).
 - **Pages**: each path with the area that changed (a selector, or plain words you turn into a selector by reading the code).
-- **Screen sizes**: only the ones the change affects (read the CSS breakpoints it touches).
+- **Screen sizes**: desktop is always this machine's full screen as the browser sees it (macOS: `osascript -e 'tell application "Finder" to get bounds of window of desktop'`; never a fixed number). Add a phone size only when the change affects the phone layout (read the CSS breakpoints it touches).
 - Optional: before/after URLs (links mode), labels (default: link host names in links mode, `Before (base branch)` / `After (this PR)` in start mode), start command and port.
 
 ## Steps
@@ -31,8 +31,8 @@ Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Eac
 
 ```json
 { "shots": [
-  { "name": "heading-1440", "label": "Page heading", "path": "/some/page",
-    "area": ["header", "h1"], "viewport": [1440, 900], "waitForText": "New heading" }
+  { "name": "heading-desktop", "label": "Page heading", "path": "/some/page",
+    "area": ["header", "h1"], "viewport": [SCREEN_W, SCREEN_H], "waitForText": "New heading" }
 ] }
 ```
 
@@ -61,28 +61,28 @@ bash "$SKILL_DIR"/scripts/upload.sh --repo O/R --pr N $OUT/before-*.png $OUT/aft
 
 Upload only images that worked. Use the printed round and URLs. Read the PR template if present (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/*.md`, `docs/pull_request_template.md` or `pull_request_template.md`, case-insensitive) and the current body. If either has a screenshots heading, pass that exact heading with `--heading` (current one: `set-section.sh ... --show | head -1`); else the section is appended as `## Screenshots`.
 
-Section format: one table per screen size, before and after side by side, one row per page. The size that shows the change best stays open; other sizes go in collapsed `<details>` blocks, noting "(unchanged)" when nothing changed there. Two shots on one page get one row each, named by area. The sizes below are examples only; use the sizes from Inputs.
+Section format: one table per screen size, before and after side by side, one row per page. The size that shows the change best stays open; other sizes go in collapsed `<details>` blocks, noting "(unchanged)" when nothing changed there. Two shots on one page get one row each, named by area. The sizes below are placeholders only; use the sizes from Inputs.
 
 ```markdown
 ## Screenshots
 
 <!-- pr-screenshots round N -->
-### 1440 wide
+### DESKTOP wide
 
 | Page | Before (base branch) | After (this PR) |
 |---|---|---|
-| Home | ![Before: Home, 1440 wide](URL) | ![After: Home, 1440 wide](URL) |
+| Home | ![Before: Home, DESKTOP wide](URL) | ![After: Home, DESKTOP wide](URL) |
 
-<details><summary><b>390 wide</b> (unchanged)</summary>
+<details><summary><b>PHONE wide</b> (unchanged)</summary>
 
 | Page | Before (base branch) | After (this PR) |
 |---|---|---|
-| Home | ![Before: Home, 390 wide](URL) | ![After: Home, 390 wide](URL) |
+| Home | ![Before: Home, PHONE wide](URL) | ![After: Home, PHONE wide](URL) |
 
 </details>
 ```
 
-After only: before cell "Not on the page before", page cell says "new on this page", alt text starts "After only:". For each failed shot add a line such as `Not captured: page footer, 390 wide (the area was not found on the page).`
+After only: before cell "Not on the page before", page cell says "new on this page", alt text starts "After only:". For each failed shot add a line such as `Not captured: page footer, PHONE wide (the area was not found on the page).`
 
 ```bash
 bash "$SKILL_DIR"/scripts/set-section.sh --repo O/R --pr N --file $OUT/section.md [--heading "..."]

@@ -1,6 +1,6 @@
 // Usage: node capture.cjs <before|after> <base-url>
 //        node capture.cjs --probe     (check that a Playwright library and a browser can be found)
-// Reads $OUT_DIR/spec.json (default /out), writes $OUT_DIR/<phase>-<name>.png: one browser screen at
+// Reads $OUT_DIR/spec.json, writes $OUT_DIR/<phase>-<name>.png: one browser screen at
 // the shot's viewport, as a visitor sees it, opened at the top or scrolled to the shot's area.
 // The "after" phase also writes summary.tsv (see writeSummary).
 //
@@ -11,7 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const OUT = process.env.OUT_DIR || '/out';
+const OUT = process.env.OUT_DIR;
 
 function loadPlaywright() {
   const dirs = (process.env.PW_SEARCH || '').split(path.delimiter).filter(Boolean);

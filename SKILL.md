@@ -12,11 +12,11 @@ Adds before/after screenshots to an open PR. Being called means the PR has UI ch
 - **Each image is one browser screen as a visitor sees it**, with the site's menu bar and everything around the page, nothing cropped, nothing drawn on it (no frame, border or caption). Before and after are separate images.
 - **Labels are PR text, never in an image.**
 - **Images never go in the repo.** They go to one secret gist per PR. Anyone with the link can view it.
-- **Ask once before any GitHub write.** Show the images and the exact section text, mention the gist is link-viewable, and get one yes for both the upload and the PR edit.
+- **Ask once before any GitHub write.** Show the images and the exact section text, mention the gist is link-viewable, and get one yes for both the upload and the PR edit. Skip the ask only when this request says "no confirm"; even then, stop and ask if any image may show personal or private data.
 - **Screenshots live only in the PR description**, never in a comment. Each round replaces the section.
 - **The round number is the one `upload.sh` prints.** Never count rounds yourself.
 
-Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Each script's header documents its flags and output. Needs `bash`, `git`, `curl`, `gh` (with `gist` scope), and Node plus an installed Chrome-family browser, or Docker. Start mode on this machine also needs the project's package manager.
+Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Each script's header documents its flags and output. Needs `bash`, `git`, `curl`, `gh` (with `gist` scope), Node, an installed Chrome-family browser, and (start mode) the project's package manager. Nothing missing is installed for you: the run fails with the reason, and step 6 puts it in the PR.
 
 ## Inputs
 
@@ -36,7 +36,7 @@ Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Eac
 ] }
 ```
 
-`name` unique, letters/digits/dashes. `viewport` required, one shot per page per size. `area` only decides scroll position: the shot opens at the top and scrolls only if the area starts below the first screen. Optional: `waitForText` (after shot waits up to 60s for it; use in links mode so a stale preview can't pass), `hide` (selectors, only for something covering the area such as a cookie banner), `fullPage: true` (whole page, for a full-page mockup), `scale` (device pixel ratio, default 1). Dev-tool overlays are always hidden and lazy images are always loaded (failed ones are listed as `brokenImages` in the shot's `.json`). A page that answers 404/500 gives no image; the reason names the status.
+`name` unique, letters/digits/dashes. `viewport` required, one shot per page per size; add another shot on the same page and size only when a second changed area needs a different scroll position. `area` only decides scroll position: the shot opens at the top and scrolls only if the area starts below the first screen. Optional: `waitForText` (after shot waits up to 60s for it; use in links mode so a stale preview can't pass), `hide` (selectors, only for something covering the area such as a cookie banner), `fullPage: true` (whole page, for a full-page mockup), `scale` (device pixel ratio, default 1). Dev-tool overlays are always hidden and lazy images are always loaded (failed ones are listed as `brokenImages` in the shot's `.json`). A page that answers 404/500 gives no image; the reason names the status.
 
 **2. Shoot.** Pick a mode:
 
@@ -61,7 +61,7 @@ bash "$SKILL_DIR"/scripts/upload.sh --repo O/R --pr N $OUT/before-*.png $OUT/aft
 
 Upload only images that worked. Use the printed round and URLs. Read the PR template if present (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/*.md`, `docs/pull_request_template.md` or `pull_request_template.md`, case-insensitive) and the current body. If either has a screenshots heading, pass that exact heading with `--heading` (current one: `set-section.sh ... --show | head -1`); else the section is appended as `## Screenshots`.
 
-Section format: one table per screen size, before and after side by side, one row per page. The size that shows the change best stays open; other sizes go in collapsed `<details>` blocks, noting "(unchanged)" when nothing changed there.
+Section format: one table per screen size, before and after side by side, one row per page. The size that shows the change best stays open; other sizes go in collapsed `<details>` blocks, noting "(unchanged)" when nothing changed there. Two shots on one page get one row each, named by area. The sizes below are examples only; use the sizes from Inputs.
 
 ```markdown
 ## Screenshots
@@ -88,6 +88,6 @@ After only: before cell "Not on the page before", page cell says "new on this pa
 bash "$SKILL_DIR"/scripts/set-section.sh --repo O/R --pr N --file $OUT/section.md [--heading "..."]
 ```
 
-**6. If nothing could be captured**, check the current section (`set-section.sh ... --show`). No earlier screenshots: the section holds only the reason in plain words ("Screenshots could not be taken: the app would not start (missing database connection)."). Earlier screenshots exist: keep them and put on top "**Latest screenshots could not be taken:** <reason>. The images below are from round N and may not show the latest changes." Ask once, then run `set-section.sh`.
+**6. If nothing could be captured**, the section says "Screenshots not captured: <reason in plain words>." (the reason is the `FAILED` line, also the last line of `$OUT/run.log`). Keep any earlier screenshots below it. Ask once, then run `set-section.sh`.
 
-**7. Report** what was and wasn't captured, the runner, the start command or links used, the screen sizes and why, and the PR link. Remove `$OUT`.
+**7. Report** what was and wasn't captured, the browser, the start command or links used, the screen sizes and why, and the PR link. Remove `$OUT`.

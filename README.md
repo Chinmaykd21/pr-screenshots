@@ -12,7 +12,7 @@ For one project only, clone into that project's `.claude/skills/pr-screenshots`.
 
 ## Requirements
 
-`bash`, `git`, `curl`, `gh` (signed in with the `gist` scope), and either Node.js plus Chrome/Chromium/Edge/Brave, or Docker (about 4 GB on first run).
+`bash`, `git`, `curl`, `gh` (signed in with the `gist` scope), Node.js, and Chrome/Chromium/Edge/Brave. If something is missing, the PR says the screenshots were not captured and why.
 
 ## Usage
 

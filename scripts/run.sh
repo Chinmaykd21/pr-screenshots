@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start mode, the same on the host and in Docker. Called by shoot.sh / in-container.sh; not meant to be run by hand.
+# Start mode. Called by shoot.sh; not meant to be run by hand.
 #   run.sh --detect DIR   print the package manager of DIR: bun, pnpm, yarn, yarn-berry, npm or none
 #   run.sh                install, start, shoot "before"; start a fresh HEAD copy, shoot "after"
 # Env: OUT_DIR (spec.json, change.patch, capture.cjs), APP_DIR (code at the fork point),

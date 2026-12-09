@@ -26,7 +26,6 @@ if [ "$MODE" = links ]; then
   sleep 1
   [ -n "$BEFORE_URL" ] && node /out/capture.cjs before "$BEFORE_URL"
   node /out/capture.cjs after "$AFTER_URL"
-  node /out/summary.cjs
   exit 0
 fi
 

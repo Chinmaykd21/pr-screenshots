@@ -2,12 +2,28 @@
 # Take before/after screenshots. Each is a separate image; labels go in the PR text, never in the image.
 # Links mode:  shoot.sh --out DIR [--before-url URL] --after-url URL
 # Start mode:  shoot.sh --out DIR --repo DIR --base REF --head REF --start CMD --port N [--env-file FILE] [--timeout SECONDS]
-# Either mode: [--runner auto|host|docker]   (default auto: this machine's browser, else Docker)
-# DIR must hold spec.json. Prints "RUNNER<TAB>how", then one line per shot:
-#   name<TAB>after.png<TAB>before.png                   when both worked
+# Either mode: [--runner auto|host|docker]
+# DIR must hold spec.json.
+#
+# Runner. host: this machine's Node drives an installed Chrome/Chromium/Edge/Brave (PW_EXECUTABLE overrides).
+#   Playwright comes from the project, else playwright-core is fetched once into ~/.cache/pr-screenshots.
+#   Nothing global is installed, no browser is downloaded. docker: Playwright's image (~4 GB first run);
+#   localhost links are forwarded on the same port, so the server must listen on 127.0.0.1 or all interfaces.
+#   auto (default): host, else Docker if running, else FAILED naming what is missing.
+# Start mode. Copies the code at merge-base(BASE, HEAD) into DIR/app (working copy untouched), installs,
+#   starts, shoots "before"; then a fresh HEAD copy reusing node_modules (reinstalls only if a lockfile or
+#   package.json changed), shoots "after". Package manager: packageManager field (full version, e.g.
+#   pnpm@9.0.0), else the lockfile; installed at the repo root so workspaces work. PORT is exported; put
+#   $PORT in --start (single quotes) if the tool needs a flag. Stops if --port already answers; follows the
+#   app to another port only if its own log names exactly one that was not listening before (NOTE line).
+#   No untracked .env reaches the app unless --env-file. --timeout (default 600s) waits for the app.
+#   Logs: DIR/run.log, DIR/install-*.log, DIR/server-*.log.
+# Output: "RUNNER<TAB>host (browser)" or "RUNNER<TAB>docker (image)", then per shot:
+#   name<TAB>after.png<TAB>before.png                   both worked
 #   name<TAB>after.png<TAB>BEFORE-MISSING<TAB>reason    after only
-#   name<TAB>FAILED<TAB>reason                          when there is no after image
-# or a single "FAILED<TAB>reason" line when nothing could run. Exit 0 if at least one image was made.
+#   name<TAB>FAILED<TAB>reason                          no after image (reason also in DIR/after-<name>.json)
+#   NOTE<TAB>the app ran on port N, not M; used N
+# or one "FAILED<TAB>reason" line when nothing could run. Exit 0 if at least one image was made.
 set -euo pipefail
 
 IMAGE="mcr.microsoft.com/playwright:v1.59.1-noble"
@@ -38,7 +54,7 @@ if [ -n "$REPO" ]; then
 else
   [ -n "$AFTER_URL" ] || { echo "links mode needs --after-url" >&2; exit 2; }
 fi
-cp "$HERE/capture.cjs" "$HERE/summary.cjs" "$HERE/run.sh" "$HERE/in-container.sh" "$OUT/"
+cp "$HERE/capture.cjs" "$HERE/run.sh" "$HERE/in-container.sh" "$OUT/"
 rm -f "$OUT"/summary.tsv "$OUT"/before-*.png "$OUT"/after-*.png "$OUT"/before-*.json "$OUT"/after-*.json
 : > "$OUT/run.log"
 
@@ -108,7 +124,7 @@ if [ "$RUNNER" = host ]; then
   else
     {
       [ -z "$BEFORE_URL" ] || node "$OUT/capture.cjs" before "$BEFORE_URL"
-      node "$OUT/capture.cjs" after "$AFTER_URL" && node "$OUT/summary.cjs"
+      node "$OUT/capture.cjs" after "$AFTER_URL"
     } >> "$OUT/run.log" 2>&1
   fi
 else

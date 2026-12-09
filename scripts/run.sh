@@ -2,7 +2,7 @@
 # Start mode, the same on the host and in Docker. Called by shoot.sh / in-container.sh; not meant to be run by hand.
 #   run.sh --detect DIR   print the package manager of DIR: bun, pnpm, yarn, yarn-berry, npm or none
 #   run.sh                install, start, shoot "before"; start a fresh HEAD copy, shoot "after"
-# Env: OUT_DIR (spec.json, change.patch, capture.cjs, summary.cjs), APP_DIR (code at the fork point),
+# Env: OUT_DIR (spec.json, change.patch, capture.cjs), APP_DIR (code at the fork point),
 #      HEAD_ARCHIVE (tar of the pinned HEAD), START_CMD, APP_PORT, START_TIMEOUT (seconds), ENV_FILE (optional).
 set -euo pipefail
 
@@ -133,5 +133,3 @@ fi
 start_app after
 node "$OUT_DIR/capture.cjs" after "http://localhost:$APP_PORT"
 stop_app
-
-node "$OUT_DIR/summary.cjs"

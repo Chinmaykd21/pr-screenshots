@@ -2,6 +2,7 @@
 //        node capture.cjs --probe     (check that a Playwright library and a browser can be found)
 // Reads $OUT_DIR/spec.json (default /out), writes $OUT_DIR/<phase>-<name>.png: one browser screen at
 // the shot's viewport, as a visitor sees it, opened at the top or scrolled to the shot's area.
+// The "after" phase also writes summary.tsv (see writeSummary).
 //
 // Playwright library: the first of playwright, playwright-core, @playwright/test found from the
 // folders in $PW_SEARCH (the project, then the skill's cache), else the normal require path.
@@ -113,6 +114,33 @@ function validateSpec(spec) {
   }
 }
 
+// After the "after" phase, write $OUT_DIR/summary.tsv, one line per shot:
+//   name<TAB>OUT/after-<name>.png<TAB>OUT/before-<name>.png
+//   name<TAB>OUT/after-<name>.png<TAB>BEFORE-MISSING<TAB>reason
+//   name<TAB>FAILED<TAB>reason   when there is no after picture
+function writeSummary(spec) {
+  const read = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  const flat = s => String(s).replace(/\s+/g, ' ');
+  const lines = spec.shots.map(({ name }) => {
+    const after = `${OUT}/after-${name}.png`;
+    if (!fs.existsSync(after)) {
+      const note = read(`${OUT}/after-${name}.json`);
+      return `${name}\tFAILED\t${flat((note && note.error) || 'no after picture was taken')}`;
+    }
+    const before = `${OUT}/before-${name}.png`;
+    if (fs.existsSync(before)) return `${name}\t${after}\t${before}`;
+    const note = read(`${OUT}/before-${name}.json`);
+    if (!note) return `${name}\t${after}\tBEFORE-MISSING\tno before run (after only)`;
+    const reason = !note.error || note.error.startsWith('area not found')
+      ? 'not on the page before this change'
+      : note.error === 'page returned HTTP 404'
+        ? 'the page did not exist before this change (HTTP 404)'
+        : `the before page could not be loaded: ${note.error}`;
+    return `${name}\t${after}\tBEFORE-MISSING\t${flat(reason)}`;
+  });
+  fs.writeFileSync(`${OUT}/summary.tsv`, lines.join('\n') + '\n');
+}
+
 async function probe() {
   const pw = loadPlaywright();
   if (!pw) { console.log('no Playwright library found'); process.exit(3); }
@@ -165,7 +193,6 @@ async function main() {
       if (broken.length) note.brokenImages = broken;
       if (shot.fullPage) {
         // The whole page, top to bottom, for a side-by-side with a full-page mockup.
-        await hideOverlays(page, shot.hide);
         await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
         note.found = true;
         note.fullPage = true;
@@ -215,6 +242,7 @@ async function main() {
     await page.close();
   }
   await closeBrowser(browser);
+  if (phase === 'after') writeSummary(spec);
   if (failures) console.log(`${failures} shot(s) had no after image`);
   process.exit(0);
 }

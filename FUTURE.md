@@ -44,9 +44,14 @@ Items found in testing that need more discussion before a fix.
 
 **Goal.** Share the skill publicly (social post) once it is confirmed working locally in both Claude Code and Codex.
 
+**Done.**
+- README install steps per agent (Claude Code: `~/.claude/skills/`; Codex and other agents: `~/.agents/skills/` symlink) and update.
+- README section for sandboxed agents (`browser.sh start` outside the sandbox, `--browser-url`, `browser.sh stop`).
+
 **Gaps before release.**
 - Works the same in any agent that reads `SKILL.md` (Claude Code, Codex, others), not just Claude Code.
-- README install steps per agent (Claude Code: `~/.claude/skills/`; Codex and other agents: `~/.agents/skills/`), plus how to update and uninstall.
+- README uninstall steps.
+- One install step that links the skill into every agent's skills folder.
 - A short demo (before/after PR section) for the post.
 
 **Gate.** Discuss only after local runs pass in Claude Code and Codex.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Upload PNGs to this PR's secret gist (created on first use) and print pinned raw URLs.
+# Upload PNGs to this PR's secret gist (created on first use; never a public one) and print pinned raw URLs.
 # Usage: upload.sh --repo OWNER/NAME --pr N file.png [file.png ...]
 # Prints "round<TAB>N", then "file<TAB>url" per image.
 set -euo pipefail
@@ -16,11 +16,15 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$REPO" ] && [ -n "$PR" ] && [ $# -gt 0 ] || { echo "usage: upload.sh --repo OWNER/NAME --pr N file.png..." >&2; exit 2; }
 FILES=()
-for f in "$@"; do FILES+=("$(cd "$(dirname "$f")" && pwd -P)/$(basename "$f")"); done
+for f in "$@"; do
+  case "$f" in *.png) ;; *) echo "only .png screenshots can be uploaded: $f" >&2; exit 2 ;; esac
+  [ -f "$f" ] || { echo "no such file: $f" >&2; exit 2; }
+  FILES+=("$(cd "$(dirname "$f")" && pwd -P)/$(basename "$f")")
+done
 
 DESC="PR screenshots: $REPO#$PR"
 USER_LOGIN="$(gh api user --jq .login)"
-ID="$(gh api --paginate /gists --jq '.[] | [.id, .description] | @tsv' | awk -F'\t' -v d="$DESC" '$2 == d { print $1; exit }')"
+ID="$(gh api --paginate /gists --jq '.[] | select(.public == false) | [.id, .description] | @tsv' | awk -F'\t' -v d="$DESC" '$2 == d { print $1; exit }')"
 
 WORK="$(mktemp -d /tmp/pr-shots-gist.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT

@@ -1,13 +1,14 @@
 // Usage: node capture.cjs <before|after> <base-url>
 //        node capture.cjs --probe     (check that a Playwright library and a browser can be found)
+//        node capture.cjs --find-browser   (print the installed browser that would be used; for browser.sh)
 // Reads $OUT_DIR/spec.json, writes $OUT_DIR/<phase>-<name>.png: one browser screen at
 // the shot's viewport, as a visitor sees it, opened at the top or scrolled to the shot's area.
 // The "after" phase also writes summary.tsv (see writeSummary).
 //
 // Playwright library: the first of playwright, playwright-core, @playwright/test found from the
 // folders in $PW_SEARCH (the project, then the skill's cache), else the normal require path.
-// Browser: $PW_EXECUTABLE, else Playwright's own Chromium, else an installed Chrome, Chromium,
-// Edge or Brave. Nothing is downloaded here.
+// Browser: an open browser at $PW_BROWSER_URL (started by browser.sh), else $PW_EXECUTABLE, else
+// Playwright's own Chromium, else an installed Chrome, Chromium, Edge or Brave. Nothing is downloaded here.
 const fs = require('fs');
 const path = require('path');
 
@@ -45,8 +46,21 @@ function installedBrowsers() {
 
 async function launch(pw) {
   const { chromium } = pw;
+  // A browser already open outside the agent's sandbox: connect to it, never start one.
+  const url = process.env.PW_BROWSER_URL;
+  if (url) {
+    // Only a browser on this machine: pages and screenshots must never go to a remote browser.
+    let u = null;
+    try { u = new URL(url); } catch {}
+    if (!u || !/^(https?|wss?):$/.test(u.protocol) || u.username || u.password || !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) {
+      throw new Error(`--browser-url must be on this machine (http://127.0.0.1:PORT, localhost or [::1]), not ${url}`);
+    }
+    try { return { browser: await chromium.connectOverCDP(url), name: `open browser at ${url}` }; } catch (e) {
+      throw new Error(`could not connect to the browser at ${url} (start it with browser.sh start): ${String(e.message || e).split('\n')[0]}`);
+    }
+  }
   // Codex's macOS sandbox makes every browser abort on start (macOS shows "quit unexpectedly").
-  if (process.env.CODEX_SANDBOX === 'seatbelt') throw new Error("the agent's sandbox blocks starting a browser; run outside the sandbox, with the person's approval");
+  if (process.env.CODEX_SANDBOX === 'seatbelt') throw new Error("the agent's sandbox cannot start a browser; use browser.sh start outside it and --browser-url");
   if (process.env.PW_EXECUTABLE) return { browser: await chromium.launch({ executablePath: process.env.PW_EXECUTABLE }), name: process.env.PW_EXECUTABLE };
   try { return { browser: await chromium.launch(), name: "Playwright's Chromium" }; } catch {}
   // Only the first installed browser is tried. If it cannot start (for example inside an agent's
@@ -114,6 +128,10 @@ function validateSpec(spec) {
     if (typeof shot.name !== 'string' || !/^[A-Za-z0-9-]+$/.test(shot.name)) throw new Error(`bad shot name: ${shot.name}`);
     if (!Array.isArray(shot.viewport) || shot.viewport.length !== 2 || shot.viewport.some(n => typeof n !== 'number' || !Number.isFinite(n) || n <= 0)) {
       throw new Error(`shot ${shot.name} needs "viewport": [positive width, positive height]`);
+    }
+    // A path stays on the page's own site: no other host, no file:// (an image could leak local files).
+    if (shot.path !== undefined && (typeof shot.path !== 'string' || !/^\/(?![/\\])/.test(shot.path))) {
+      throw new Error(`shot ${shot.name}: "path" must start with a single "/"`);
     }
   }
 }
@@ -251,4 +269,8 @@ async function main() {
   process.exit(0);
 }
 
+if (process.argv[2] === '--find-browser') {
+  console.log(installedBrowsers().find(b => fs.existsSync(b)) || '');
+  process.exit(0);
+}
 (process.argv[2] === '--probe' ? probe() : main()).catch(e => { console.log(String(e.message || e).split('\n')[0]); process.exit(1); });

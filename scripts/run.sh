@@ -40,7 +40,8 @@ install_deps() {
   esac
 }
 
-FIRST_PATH="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).shots[0].path || "/"' "$OUT_DIR/spec.json")"
+# Same rule as capture.cjs: a path starting with one "/" stays on localhost; anything else checks "/".
+FIRST_PATH="$(node -p 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).shots[0].path; typeof p === "string" && /^\/(?![\/\\])/.test(p) ? p : "/"' "$OUT_DIR/spec.json")"
 status_for() { curl -s -o /dev/null -m 10 -w '%{http_code}' "http://localhost:$1$FIRST_PATH" || true; }
 status() { status_for "$APP_PORT"; }
 port_busy() { [ "$(status)" != 000 ]; }
@@ -85,7 +86,11 @@ start_app() {
       *) return 0 ;;
     esac
     if ! kill -0 "$SERVER_PID" 2> /dev/null; then
-      echo "the app stopped before it answered on port $APP_PORT: $(last_log_line "$OUT_DIR/server-$1.log")"
+      if grep -qE 'EMFILE|too many open files' "$OUT_DIR/server-$1.log"; then
+        echo "the app's dev server cannot watch files here (too many open files, usual inside an agent sandbox); use a build + preview start command instead"
+      else
+        echo "the app stopped before it answered on port $APP_PORT: $(last_log_line "$OUT_DIR/server-$1.log")"
+      fi
       return 1
     fi
     sleep 2

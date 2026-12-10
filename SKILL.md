@@ -18,13 +18,21 @@ Adds before/after screenshots to an open PR. Being called means the PR has UI ch
 
 Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Each script's header documents its flags and output. Needs `bash`, `git`, `curl`, `gh` (with `gist` scope), Node, an installed Chrome-family browser, and (start mode) the project's package manager. Nothing missing is installed for you: the run fails with the reason, and step 6 puts it in the PR.
 
-**Works in any agent** that can run shell commands (Claude Code, Codex and others). The run needs network access (GitHub, npm), a free local port, a browser it can launch, and writes to `/tmp` and `~/.cache/pr-screenshots` (falls back to the temp folder). In a sandboxed agent, ask the person for that access before you start rather than letting commands fail. Codex's sandbox cannot start a browser at all: run `shoot.sh` outside it (escalated, with the person's approval); inside it, `shoot.sh` stops at once with that reason. Never start a browser yourself to work around this (no direct `capture.cjs`, no `PW_EXECUTABLE` loop): each try crashes a browser on the person's screen. If the person declines, stop and report. One screenshot run per machine at a time. Never kill processes this run did not start; to stop a run, stop `shoot.sh` itself, which also stops its browser and app server.
+**Works in any agent** that can run shell commands (Claude Code, Codex and others). The run needs network access (GitHub, npm), a free local port, a browser it can launch, and writes to `/tmp` and `~/.cache/pr-screenshots` (falls back to the temp folder). In a sandboxed agent, ask the person for that access before you start rather than letting commands fail. One screenshot run per machine at a time. Never kill processes this run did not start; to stop a run, stop `shoot.sh` itself, which also stops its browser and app server.
+
+**Agent sandbox that cannot start a browser** (Codex's, and others): `shoot.sh` detects it and stops with a `FAILED` line naming `browser.sh`, before any browser starts. Then ask the person to run this once, outside the sandbox (their own terminal, or one command they approve):
+
+```bash
+bash "$SKILL_DIR"/scripts/browser.sh start
+```
+
+It opens a separate, headless, empty-profile browser on 127.0.0.1 (profile in a private per-user temp folder) and prints `BROWSER_URL` and (macOS) `SCREEN`, the desktop size to use. Add `--browser-url URL` to every `shoot.sh` call (only 127.0.0.1, localhost or [::1] are accepted). When finished, ask the person to run `browser.sh stop` (it also stops itself after 8 hours). Never start a browser yourself to get around the block (no direct `capture.cjs`, no `PW_EXECUTABLE` loop): each try crashes a browser on the person's screen. If the person declines, stop and report.
 
 ## Inputs
 
 - **PR** number (and repo if not the current one).
 - **Pages**: each path with the area that changed (a selector, or plain words you turn into a selector by reading the code).
-- **Screen sizes**: desktop is always this machine's full screen as the browser sees it (macOS: `osascript -e 'tell application "Finder" to get bounds of window of desktop'`; never a fixed number; if that command is blocked, ask the person for their screen size). Add a phone size only when the change affects the phone layout (read the CSS breakpoints it touches).
+- **Screen sizes**: desktop is always this machine's full screen as the browser sees it (macOS: `osascript -e 'tell application "Finder" to get bounds of window of desktop'`; never a fixed number; with `browser.sh`, its `SCREEN` line; if neither works, ask the person). Add a phone size only when the change affects the phone layout (read the CSS breakpoints it touches).
 - Optional: before/after URLs (links mode), labels (default: link host names in links mode, `Before (base branch)` / `After (this PR)` in start mode), start command and port.
 
 ## Steps
@@ -38,7 +46,7 @@ Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Eac
 ] }
 ```
 
-`name` unique, letters/digits/dashes. `viewport` required, one shot per page per size; add another shot on the same page and size only when a second changed area needs a different scroll position. `area` only decides scroll position: the shot opens at the top and scrolls only if the area starts below the first screen. Optional: `waitForText` (after shot waits up to 60s for it; use in links mode so a stale preview can't pass), `hide` (selectors, only for something covering the area such as a cookie banner), `fullPage: true` (whole page, for a full-page mockup), `scale` (device pixel ratio, default 1). Dev-tool overlays are always hidden and lazy images are always loaded (failed ones are listed as `brokenImages` in the shot's `.json`). A page that answers 404/500 gives no image; the reason names the status.
+`name` unique, letters/digits/dashes. `path` starts with a single `/` (same site only). `$OUT` must be a scratch folder outside any git repo. `viewport` required, one shot per page per size; add another shot on the same page and size only when a second changed area needs a different scroll position. `area` only decides scroll position: the shot opens at the top and scrolls only if the area starts below the first screen. Optional: `waitForText` (after shot waits up to 60s for it; use in links mode so a stale preview can't pass), `hide` (selectors, only for something covering the area such as a cookie banner), `fullPage: true` (whole page, for a full-page mockup), `scale` (device pixel ratio, default 1). Dev-tool overlays are always hidden and lazy images are always loaded (failed ones are listed as `brokenImages` in the shot's `.json`). A page that answers 404/500 gives no image; the reason names the status.
 
 **2. Shoot.** Pick a mode:
 
@@ -47,7 +55,7 @@ Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Eac
   If the caller wants links mode without an after URL, find the preview deploy for the PR's exact head commit (`gh pr view N --json headRefOid`, then `gh api "repos/O/R/deployments?sha=SHA"` and its statuses, PR comments, `gh pr checks`). Wait up to 10 minutes if it is building. No preview for that commit: use start mode and say so.
 - **Start** (default; several minutes): `git fetch` first, then
   `bash "$SKILL_DIR"/scripts/shoot.sh --out "$OUT" --repo "$PWD" --base origin/main --head HEAD --start 'CMD' --port 3000`.
-  Work out the start command from `package.json`, the README or launch config; in a monorepo start the one app (e.g. `bun run --filter @scope/web dev -- --port $PORT`). Prefer build + preview when it runs locally. Pick a free port. Pass `--env-file` only if the app can't start without one.
+  Work out the start command from `package.json`, the README or launch config; in a monorepo start the one app (e.g. `bun run --filter @scope/web dev -- --port $PORT`). Prefer build + preview when it runs locally; inside an agent sandbox use it always, because dev servers that watch files fail there ("too many open files"). Example for Nuxt: `cd apps/web && NITRO_PRESET=node-server npx nuxt build && node .output/server/index.mjs` (the server reads `$PORT`). Pick a free port. Pass `--env-file` only if the app can't start without one.
 
 Start mode is a long command. Run it in the background if your agent can; otherwise give it a timeout of at least 15 minutes. Progress goes to `$OUT/run.log`; a quiet log is not a hang until `--timeout` (default 600s) has passed.
 
@@ -63,7 +71,7 @@ Read the output lines (format in the `shoot.sh` header). `BEFORE-MISSING` with "
 bash "$SKILL_DIR"/scripts/upload.sh --repo O/R --pr N $OUT/before-*.png $OUT/after-*.png
 ```
 
-Upload only images that worked. Use the printed round and URLs. Read the PR template if present (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/*.md`, `docs/pull_request_template.md` or `pull_request_template.md`, case-insensitive) and the current body. If either has a screenshots heading, pass that exact heading with `--heading` (current one: `set-section.sh ... --show | head -1`); else the section is appended as `## Screenshots`.
+Upload only images that worked. Use the printed round and URLs. Read the PR template if present (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/*.md`, `docs/pull_request_template.md` or `pull_request_template.md`, case-insensitive) and the current body. If either has a screenshots heading, pass that exact heading with `--heading` (it must contain "Screenshot"; other sections are never touched) (current one: `set-section.sh ... --show | head -1`); else the section is appended as `## Screenshots`.
 
 Section format: one table per screen size, before and after side by side, one row per page. The size that shows the change best stays open; other sizes go in collapsed `<details>` blocks, noting "(unchanged)" when nothing changed there. Two shots on one page get one row each, named by area. The sizes below are placeholders only; use the sizes from Inputs.
 

@@ -67,6 +67,8 @@ bash ~/.claude/skills/pr-screenshots/scripts/browser.sh start
 
 It prints a `BROWSER_URL` (a random free port; `--port N` picks one); the agent passes it as `--browser-url`. Run `browser.sh stop` when done (it also stops itself after 1 hour).
 
+Run the agent itself with network on, including localhost: in Codex, `workspace-write` with `-c sandbox_workspace_write.network_access=true`. `codex sandbox -P :workspace` blocks all network (even 127.0.0.1), so the agent can't reach the browser or the app there.
+
 What it exposes: a headless browser with an empty, throwaway profile (no sign-ins, cookies or history), reachable only from this machine (127.0.0.1). Web pages cannot drive it, and the skill only connects to a local browser.
 
 **Shared machines:** 127.0.0.1 is not private to you. Any program run by any user on this machine can find the port and drive that browser while it runs. Don't use it on a shared computer, and stop it when done.

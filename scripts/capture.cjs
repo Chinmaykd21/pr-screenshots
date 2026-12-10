@@ -10,6 +10,9 @@
 // links mode: the skill's cache only, never the current folder).
 // Nowhere else: no parent folders, no global path, so a node_modules planted in a shared folder never runs.
 // Links mode: <base-url> must be an http:// or https:// URL.
+// Each page load waits at most 30s. A page that times out (in the warm-up visit or a shot) fails every shot
+// on it at once, without waiting again. A shot fails if the page ends up on another host or a non-http(s)
+// URL (a redirect off the site); localhost, 127.0.0.1 and [::1] count as one host.
 // Browser: an open browser at $PW_BROWSER_URL (started by browser.sh), else $PW_EXECUTABLE, else
 // Playwright's own Chromium, else an installed Chrome, Chromium, Edge or Brave. Nothing is downloaded here.
 const fs = require('fs');
@@ -114,7 +117,20 @@ async function settleImages(page) {
 
 // Wait for the network to go quiet, but not forever: dev servers and some sites keep a
 // connection busy (polling, event streams), so "quiet" may never come.
+const LOAD_TIMEOUT = 30000;
 const settle = page => page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+
+// The site a URL belongs to: host and port, with the loopback names treated as one.
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const siteOf = u => `${LOOPBACK.has(u.hostname) ? 'loopback' : u.hostname}:${u.port}`;
+function checkSameSite(page, requested) {
+  let now = null;
+  try { now = new URL(page.url()); } catch {}
+  if (!now || !/^https?:$/.test(now.protocol) || siteOf(now) !== siteOf(new URL(requested))) {
+    throw new Error(`page went to another site: ${page.url()} (asked for ${requested})`);
+  }
+}
+const isTimeout = e => /Timeout \d+ms exceeded/.test(String((e && e.message) || e));
 
 async function closeBrowser(browser) {
   await Promise.race([
@@ -192,10 +208,17 @@ async function main() {
 
   // A dev server builds each page on its first visit and may reload it once while doing so.
   // Visit each page once before any shot so the shots see the finished page.
+  // A page that does not load in time is not tried again: its shots fail with this reason.
+  const timedOut = new Map();
   if (local) {
     const warm = await browser.newPage();
     for (const p of new Set(spec.shots.map(s => s.path || '/'))) {
-      await warm.goto(new URL(p, baseUrl).toString(), { waitUntil: 'load', timeout: 120000 }).catch(() => {});
+      const url = new URL(p, baseUrl).toString();
+      try {
+        await warm.goto(url, { waitUntil: 'load', timeout: LOAD_TIMEOUT });
+      } catch (e) {
+        if (isTimeout(e)) { timedOut.set(url, `page did not load within ${LOAD_TIMEOUT / 1000}s`); continue; }
+      }
       await settle(warm);
     }
     await warm.close();
@@ -210,8 +233,17 @@ async function main() {
     const note = { phase, url, viewport: [width, height], found: false };
     const file = `${OUT}/${phase}-${shot.name}.png`;
     try {
-      const res = await page.goto(url, { waitUntil: 'load', timeout: 120000 });
+      if (timedOut.has(url)) throw new Error(timedOut.get(url));
+      let res;
+      try {
+        res = await page.goto(url, { waitUntil: 'load', timeout: LOAD_TIMEOUT });
+      } catch (e) {
+        if (!isTimeout(e)) throw e;
+        timedOut.set(url, `page did not load within ${LOAD_TIMEOUT / 1000}s`);
+        throw new Error(timedOut.get(url));
+      }
       await settle(page);
+      checkSameSite(page, url);
       if (res && res.status() >= 400) throw new Error(`page returned HTTP ${res.status()}`);
       if (phase === 'after' && shot.waitForText) {
         await page.getByText(shot.waitForText).first().waitFor({ timeout: 60000 });
@@ -220,6 +252,7 @@ async function main() {
       await page.waitForTimeout(800);
       const broken = await settleImages(page);
       if (broken.length) note.brokenImages = broken;
+      checkSameSite(page, url);   // again: a late redirect (meta refresh, script) may have moved it
       if (shot.fullPage) {
         // The whole page, top to bottom, for a side-by-side with a full-page mockup.
         await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
@@ -245,6 +278,7 @@ async function main() {
           await page.waitForTimeout(500);
           await settleImages(page);
           await hideOverlays(page, shot.hide);
+          checkSameSite(page, url);
           await page.screenshot({ path: file, animations: 'disabled' });
           note.found = true;
           note.scrollY = y;
@@ -265,6 +299,7 @@ async function main() {
         note.error = original;
       }
     }
+    try { if (page.url() !== url) note.finalUrl = page.url(); } catch {}
     if (!note.found && phase === 'after') failures++;
     fs.writeFileSync(`${OUT}/${phase}-${shot.name}.json`, JSON.stringify(note, null, 2));
     console.log(`${phase} ${shot.name}: ${note.found ? 'ok' : note.error}`);

@@ -16,7 +16,9 @@
 # Stopping. Stopping this script (TERM, INT, HUP) also stops the browser and the app server it started
 #   (a browser opened by browser.sh stays open).
 # Cleanup. Each start deletes this user's ${TMPDIR:-/tmp}/pr-shots.* folders older than 3 days (crashed or not removed).
-# --out must be a scratch folder (mktemp -d): not /, not home, not inside a git repo.
+# --out must be a scratch folder (mktemp -d): not /, not home, not inside a git repo, and holding only
+#   spec.json the first time. The run marks it as its own (.pr-screenshots-out); a marked folder can be reused:
+#   its old images, notes and app copies (app/, app-after/) are replaced. Any other non-empty folder is refused.
 # Start mode. Copies the code at merge-base(BASE, HEAD) into DIR/app (working copy untouched), installs,
 #   starts, shoots "before"; then a fresh HEAD copy reusing node_modules (reinstalls only if a lockfile or
 #   package.json changed), shoots "after". Package manager: packageManager field (full version, e.g.
@@ -68,13 +70,19 @@ while [ $# -gt 0 ]; do
 done
 
 bad_arg() { printf 'FAILED\t%s\n' "$1"; exit 2; }
-# OUT is wiped in part (app/, old images), so it must be a scratch folder: not /, not home, not in a git repo.
+# OUT is wiped in part (app/, app-after/, old images), so it must be a scratch folder: not /, not home, not in a git repo.
 # Checked before anything else, so the reason is always the real one.
 [ -n "$OUT" ] && [ -d "$OUT" ] || bad_arg "--out must be an existing scratch folder (mktemp -d) holding spec.json"
 OUT="$(cd "$OUT" && pwd -P)"
 case "$OUT" in /|"$(cd ~ && pwd -P)") bad_arg "--out must be a scratch folder (mktemp -d), not $OUT" ;; esac
 if git -C "$OUT" rev-parse --is-inside-work-tree > /dev/null 2>&1; then bad_arg "--out must be outside any git repo (use mktemp -d), not $OUT"; fi
 [ -f "$OUT/spec.json" ] || bad_arg "no spec.json in --out folder $OUT"
+# Old images and app copies in OUT are deleted below, so only a folder this skill made its own is reused.
+MARK="$OUT/.pr-screenshots-out"
+if [ ! -f "$MARK" ]; then
+  [ -z "$(ls -A "$OUT" | grep -vx 'spec.json')" ] || bad_arg "--out must be a new empty folder (mktemp -d) holding only spec.json; $OUT has other files"
+  echo "folder of a pr-screenshots run; its contents may be replaced on the next run" > "$MARK"
+fi
 [ -z "$ENV_FILE" ] || ENV_FILE="$(cd "$(dirname "$ENV_FILE")" && pwd -P)/$(basename "$ENV_FILE")"
 if [ -n "$REPO" ]; then
   [ -n "$BASE" ] && [ -n "$HEAD" ] && [ -n "$START" ] && [ -n "$PORT" ] || bad_arg "start mode needs --base --head --start --port"
@@ -165,7 +173,7 @@ stop_run() {
 trap 'stop_run; fail "stopped before it finished"' INT TERM HUP
 set -m
 if [ -n "$REPO" ]; then
-  rm -rf "$OUT/app" && mkdir -p "$OUT/app"
+  rm -rf "$OUT/app" "$OUT/app-after" && mkdir -p "$OUT/app"
   git -C "$REPO" archive "$FORK" | tar -x -C "$OUT/app"
   APP_DIR="$OUT/app" HEAD_ARCHIVE="$OUT/head.tar" START_CMD="$START" APP_PORT="$PORT" START_TIMEOUT="$TIMEOUT" ENV_FILE="$ENV_FILE" \
     bash "$OUT/run.sh" >> "$OUT/run.log" 2>&1 &

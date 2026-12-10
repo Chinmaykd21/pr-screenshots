@@ -19,7 +19,7 @@ Adds before/after screenshots to an open PR. Being called means the PR has UI ch
 
 Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Each script's header documents its flags and output. Needs `bash`, `git`, `curl`, `gh` (with `gist` scope), Node, an installed Chrome-family browser, and (start mode) the project's package manager. Nothing missing is installed for you: the run fails with the reason, and step 6 puts it in the PR.
 
-**Works in any agent** that can run shell commands (Claude Code, Codex and others). The run needs network access (GitHub, npm), a free local port, a browser it can launch, and writes to the temp folder (`${TMPDIR:-/tmp}`) and `~/.cache/pr-screenshots` (falls back to the temp folder). In a sandboxed agent, ask the person for that access before you start rather than letting commands fail. One screenshot run per machine at a time. Never kill processes this run did not start; to stop a run, stop `shoot.sh` itself, which also stops its browser and app server.
+**Works in any agent** that can run shell commands (Claude Code, Codex and others). The run needs network access (GitHub, npm), a free local port, a browser it can launch, and writes to the temp folder (`${TMPDIR:-/tmp}`) and `~/.cache/pr-screenshots` (falls back to the temp folder). In a sandboxed agent, ask the person for that access before you start rather than letting commands fail. The sandbox must allow network, including to localhost: in Codex that is `workspace-write` with network on (`-c sandbox_workspace_write.network_access=true`); `codex sandbox -P :workspace` has no network at all, not even 127.0.0.1, so no capture can run in it. One screenshot run per machine at a time. Never kill processes this run did not start; to stop a run, stop `shoot.sh` itself, which also stops its browser and app server.
 
 **Agent sandbox that cannot start a browser** (Codex's, and others): `shoot.sh` detects it and stops with a `FAILED` line naming `browser.sh`, before any browser starts. Then ask the person to run this once, outside the sandbox (their own terminal, or one command they approve):
 
@@ -47,7 +47,7 @@ It opens a separate, headless, empty-profile browser on 127.0.0.1, on a random f
 ] }
 ```
 
-`name` unique, letters/digits/dashes. `path` starts with a single `/` (same site only). `$OUT` must be a scratch folder outside any git repo. `viewport` required, one shot per page per size; add another shot on the same page and size only when a second changed area needs a different scroll position. `area` only decides scroll position: the shot opens at the top and scrolls only if the area starts below the first screen. Optional: `waitForText` (after shot waits up to 60s for it; use in links mode so a stale preview can't pass), `hide` (selectors, only for something covering the area such as a cookie banner), `fullPage: true` (whole page, for a full-page mockup), `scale` (device pixel ratio, default 1). Dev-tool overlays are always hidden and lazy images are always loaded (failed ones are listed as `brokenImages` in the shot's `.json`). A page that answers 404/500 gives no image; the reason names the status.
+`name` unique, letters/digits/dashes. `path` starts with a single `/` (same site only). `$OUT` must be a new folder from `mktemp -d` holding only `spec.json` (outside any git repo); the run marks it as its own and may then reuse it, but refuses any other non-empty folder. `viewport` required, one shot per page per size; add another shot on the same page and size only when a second changed area needs a different scroll position. `area` only decides scroll position: the shot opens at the top and scrolls only if the area starts below the first screen. Optional: `waitForText` (after shot waits up to 60s for it; use in links mode so a stale preview can't pass), `hide` (selectors, only for something covering the area such as a cookie banner), `fullPage: true` (whole page, for a full-page mockup), `scale` (device pixel ratio, default 1). Dev-tool overlays are always hidden and lazy images are always loaded (failed ones are listed as `brokenImages` in the shot's `.json`). A page that answers 404/500, takes more than 30s to load, or ends up on another site (a redirect off the host) gives no image; the reason says which.
 
 **2. Shoot.** Pick a mode:
 
@@ -74,28 +74,28 @@ bash "$SKILL_DIR"/scripts/upload.sh --repo O/R --pr N $OUT/before-*.png $OUT/aft
 
 Upload only images that worked. Use the printed round and URLs. Read the PR template if present (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/*.md`, `docs/pull_request_template.md` or `pull_request_template.md`, case-insensitive) and the current body. If either has a screenshots heading, pass that exact heading with `--heading` (it must contain "Screenshot"; other sections are never touched) (current one: `set-section.sh ... --show | head -1`); else the section is appended as `## Screenshots`.
 
-Section format: one table per screen size, before and after side by side, one row per page. The size that shows the change best stays open; other sizes go in collapsed `<details>` blocks, noting "(unchanged)" when nothing changed there. Two shots on one page get one row each, named by area. The sizes below are placeholders only; use the sizes from Inputs.
+Section format: one table per screen size, before and after side by side, one row per page. The size that shows the change best stays open; other sizes go in collapsed `<details>` blocks, noting "(unchanged)" when nothing changed there. Two shots on one page get one row each, named by area. `<width>` and `N` below are placeholders: write each size's real viewport width (e.g. `### 1512 wide`, `390 wide`) and the round `upload.sh` printed, never the placeholder text.
 
 ```markdown
 ## Screenshots
 
 <!-- pr-screenshots round N -->
-### DESKTOP wide
+### <width> wide
 
 | Page | Before (base branch) | After (this PR) |
 |---|---|---|
-| Home | ![Before: Home, DESKTOP wide](URL) | ![After: Home, DESKTOP wide](URL) |
+| Home | ![Before: Home, <width> wide](URL) | ![After: Home, <width> wide](URL) |
 
-<details><summary><b>PHONE wide</b> (unchanged)</summary>
+<details><summary><b><width> wide</b> (unchanged)</summary>
 
 | Page | Before (base branch) | After (this PR) |
 |---|---|---|
-| Home | ![Before: Home, PHONE wide](URL) | ![After: Home, PHONE wide](URL) |
+| Home | ![Before: Home, <width> wide](URL) | ![After: Home, <width> wide](URL) |
 
 </details>
 ```
 
-After only: before cell "Not on the page before", page cell says "new on this page", alt text starts "After only:". For each failed shot add a line such as `Not captured: page footer, PHONE wide (the area was not found on the page).`
+After only: before cell "Not on the page before", page cell says "new on this page", alt text starts "After only:". For each failed shot add a line such as `Not captured: page footer, <width> wide (the area was not found on the page).`
 
 ```bash
 bash "$SKILL_DIR"/scripts/set-section.sh --repo O/R --pr N --file $OUT/section.md [--heading "..."]

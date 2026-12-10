@@ -158,6 +158,7 @@ start_app before
 stop_app
 
 AFTER_APP_DIR="$OUT_DIR/app-after"
+rm -rf "$AFTER_APP_DIR"   # a fresh HEAD copy: no files from an earlier run
 mkdir -p "$AFTER_APP_DIR"
 tar -xf "$HEAD_ARCHIVE" -C "$AFTER_APP_DIR"
 while IFS= read -r deps; do

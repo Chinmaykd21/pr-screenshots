@@ -6,7 +6,8 @@
 // The "after" phase also writes summary.tsv (see writeSummary).
 //
 // Playwright library: the first of playwright, playwright-core, @playwright/test found at
-// <dir>/node_modules/<name> for the folders in $PW_SEARCH (the project, then the skill's cache).
+// <dir>/node_modules/<name> for the folders in $PW_SEARCH (start mode: the repo, then the skill's cache;
+// links mode: the skill's cache only, never the current folder).
 // Nowhere else: no parent folders, no global path, so a node_modules planted in a shared folder never runs.
 // Links mode: <base-url> must be an http:// or https:// URL.
 // Browser: an open browser at $PW_BROWSER_URL (started by browser.sh), else $PW_EXECUTABLE, else

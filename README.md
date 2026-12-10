@@ -50,7 +50,12 @@ Or invoke it directly: `/pr-screenshots` in Claude Code, `$pr-screenshots` in Co
 
 Links mode (you give before/after URLs) only opens those pages (http:// or https:// only).
 
-Start mode checks out the PR, runs its install and start commands as you (just like `npm install` and `npm run dev` on a checkout), and screenshots the local app. Tokens and keys in your environment (`GH_TOKEN`, `NPM_TOKEN`, `AWS_*`, any `*_TOKEN`, `*_SECRET`, `*_API_KEY`, `*_PASSWORD`, ...) are removed for those commands; values in an `--env-file` you pass still reach the app. The code can still read your files, so the agent asks before running a PR from a fork or another author.
+Start mode checks out the PR, runs its install and start commands as you (just like `npm install` and `npm run dev` on a checkout), and screenshots the local app. It compares against the branch the PR targets.
+
+Secret environment variables are removed for those commands: tokens, keys and passwords (`GH_TOKEN`, `AWS_*`, anything with `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `CREDENTIAL`, ...), registry logins for npm, pnpm, yarn, bun and corepack (`NPM_TOKEN`, `npm_config__authToken`, `YARN_NPM_AUTH_TOKEN`, `BUN_AUTH_TOKEN`, ...), URLs with a password in them, and the SSH/GPG agent sockets (`SSH_AUTH_SOCK`, ...). The full list, and what is kept (`PATH`, `HOME`, `npm_config_registry`, ...), is in the `scripts/run.sh` header.
+
+- `--env-file` is the one way to pass any of them on purpose; its values reach the app, not the install. A project that installs from a private registry therefore fails to install in start mode; use links mode for it.
+- This is not a sandbox. The code runs as you and can read any file you can: `~/.npmrc`, `~/.yarnrc.yml`, `~/.bunfig.toml`, `~/.netrc`, `~/.docker/config.json`, your `gh` login, SSH keys, and so on. It could also find the SSH agent again on its own. So the agent asks before running a PR from a fork or another author.
 
 ## Sandboxed agents
 

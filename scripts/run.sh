@@ -1,12 +1,24 @@
 #!/usr/bin/env bash
 # Start mode. Called by shoot.sh; not meant to be run by hand.
 #   run.sh --detect DIR   print the package manager of DIR: bun, pnpm, yarn, yarn-berry, npm or none
+#   run.sh --without-secrets CMD...   run CMD without the variables below (used by shoot.sh)
 #   run.sh                install, start, shoot "before"; start a fresh HEAD copy, shoot "after"
 # Env: OUT_DIR (spec.json, change.patch, capture.cjs), APP_DIR (code at the fork point),
 #      HEAD_ARCHIVE (tar of the pinned HEAD), START_CMD, APP_PORT, START_TIMEOUT (seconds), ENV_FILE (optional).
-# Secrets: the install and the app run the PR's code, so they get this environment without tokens and keys
-#   (see secret_vars); only the variables in ENV_FILE are set again, for the app.
+# Secrets: the install, the app and the browser driver run without secret variables (secret_vars), matched
+#   by name, case-insensitive: *TOKEN, *TOKEN_*, *TOKENS*, *SECRET*, *PASSWORD*, *PASSWD*, *PASSPHRASE*,
+#   *CREDENTIAL*, *API_KEY*/*APIKEY*, *ACCESS_KEY*, *PRIVATE_KEY*, a KEY/KEYS or PASS word (STRIPE_KEY,
+#   DB_PASS), an AUTH word (npm_config__auth, *_authToken, YARN_NPM_AUTH_TOKEN/_IDENT, BUN_AUTH_TOKEN,
+#   npm_config_//host/:_authToken, SSH_AUTH_SOCK), *_PAT, AWS_*, COREPACK_NPM_*, npm_config_username/email,
+#   SSH_AGENT_PID, GPG_AGENT_INFO, GIT/SSH/SUDO_ASKPASS, VSCODE_GIT_IPC_HANDLE/ASKPASS_*, KRB5CCNAME;
+#   and any variable whose value is a URL with a password (postgres://u:pw@..., https://u:pw@registry).
+#   Not matched on purpose: PATH, HOME, USER, SHELL, TMPDIR, LANG, TERM, CI, NODE_ENV, PORT, npm_config_registry
+#   and other npm_config_* settings, GIT_AUTHOR_* (AUTHOR is not AUTH), XAUTHORITY, TOKENIZERS_*, *_OAUTH flags.
+#   Only the variables in ENV_FILE are set again, for the app (the one way to pass a token on purpose).
+#   Files are not hidden: the PR's code runs as this user and can read ~/.npmrc, ~/.yarnrc.yml, ~/.netrc,
+#   ~/.docker/config.json, gh's login and anything else this user can (see README "What it runs").
 set -euo pipefail
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # run.sh changes folder before it calls itself
 
 detect_pm() {
   local d="$1" pm="" major=""
@@ -23,16 +35,30 @@ detect_pm() {
   echo "$pm"
 }
 
+# Names of exported variables that hold credentials or reach an agent (ssh, gpg, git askpass). See the header.
+SECRET_NAMES='TOKEN($|_|S($|_))|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|(^|_)KEYS?($|_)|(^|_)PASS($|_)|(^|_)AUTH($|_|TOKEN|IDENT)|(^|_)PAT$|^AWS_|^COREPACK_NPM_|^npm_config_(username|email)$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^(GIT|SSH|SUDO)_ASKPASS$|^VSCODE_GIT_(IPC_HANDLE|ASKPASS_)|^KRB5CCNAME$'
+URL_WITH_PASSWORD='[A-Za-z][A-Za-z0-9+.-]*://[^/@[:space:]]+:[^/@[:space:]]*@'
+secret_vars() {
+  local v
+  compgen -e | grep -Ei "$SECRET_NAMES" || true
+  for v in $(compgen -e | grep -E '^[A-Za-z_][A-Za-z0-9_]*$'); do
+    [[ "${!v}" =~ $URL_WITH_PASSWORD ]] && echo "$v"
+  done
+  return 0
+}
+# Runs a command without them. env -u also removes names bash cannot unset (npm_config_//host/:_authToken).
+without_secrets() {
+  local v a=()
+  while IFS= read -r v; do a+=(-u "$v"); done < <(secret_vars)
+  exec env ${a[@]+"${a[@]}"} "$@"
+}
+
+if [ "${1:-}" = --without-secrets ]; then shift; without_secrets "$@"; fi
 if [ "${1:-}" = --detect ]; then
   [ -n "${2:-}" ] || { echo "--detect needs a directory" >&2; exit 2; }
   detect_pm "$2"; exit 0
 fi
 
-# Names of exported variables that hold credentials. They are unset only in the install and app subshells.
-secret_vars() {
-  compgen -e | grep -E '^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|AWS_.*|.*_TOKEN|.*_SECRET|.*_API_KEY|.*_PASSWORD)$' || true
-}
-unset_secrets() { local v; for v in $(secret_vars); do unset "$v"; done; }
 
 # pnpm and yarn come from corepack when they are not installed themselves.
 tool() { if command -v "$1" > /dev/null; then echo "$1"; else echo "corepack $1"; fi; }
@@ -47,6 +73,7 @@ install_deps() {
     npm) if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi ;;
   esac
 }
+if [ "${1:-}" = --install ]; then install_deps; exit; fi
 
 # Same rule as capture.cjs: a path starting with one "/" stays on localhost; anything else checks "/".
 FIRST_PATH="$(node -p 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).shots[0].path; typeof p === "string" && /^\/(?![\/\\])/.test(p) ? p : "/"' "$OUT_DIR/spec.json")"
@@ -72,11 +99,9 @@ SERVER_PID="" REQUESTED_PORT="$APP_PORT" PORTS_BEFORE="" PORTS_SNAPSHOT_OK=0
 start_app() {
   APP_PORT="$REQUESTED_PORT"
   set -m   # the app gets its own process group, so stopping it stops everything it started
-  (
-    unset_secrets
-    if [ -n "${ENV_FILE:-}" ]; then set -a; . "$ENV_FILE"; set +a; fi
-    PORT="$APP_PORT" exec bash -c "$START_CMD"
-  ) < /dev/null > "$OUT_DIR/server-$1.log" 2>&1 &
+  # ENV_FILE is loaded after the secrets are removed, so its variables reach the app.
+  without_secrets bash -c 'if [ -n "${ENV_FILE:-}" ]; then set -a; . "$ENV_FILE"; set +a; fi; PORT="$1" exec bash -c "$START_CMD"' app "$APP_PORT" \
+    < /dev/null > "$OUT_DIR/server-$1.log" 2>&1 &
   SERVER_PID=$!
   set +m
   echo "$SERVER_PID" > "$OUT_DIR/server.pid"   # lets shoot.sh stop the app if it is itself stopped
@@ -127,9 +152,9 @@ if port_busy; then echo "port $APP_PORT is already in use by another program; st
 command -v lsof > /dev/null || command -v ss > /dev/null && PORTS_SNAPSHOT_OK=1
 PORTS_BEFORE="$(listening_ports)"
 
-( unset_secrets; install_deps ) > "$OUT_DIR/install-before.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-before.log"); see install-before.log"; exit 1; }
+( without_secrets bash "$SELF" --install ) > "$OUT_DIR/install-before.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-before.log"); see install-before.log"; exit 1; }
 start_app before
-node "$OUT_DIR/capture.cjs" before "http://localhost:$APP_PORT" || true
+( without_secrets node "$OUT_DIR/capture.cjs" before "http://localhost:$APP_PORT" ) || true
 stop_app
 
 AFTER_APP_DIR="$OUT_DIR/app-after"
@@ -144,8 +169,8 @@ done < <(find "$APP_DIR" -type d -name node_modules -prune -print)
 APP_DIR="$AFTER_APP_DIR"
 cd "$APP_DIR"
 if grep -qE '^diff --git a/(.*/)?(package\.json|pnpm-lock\.yaml|yarn\.lock|package-lock\.json|bun\.lockb?) ' "$OUT_DIR/change.patch"; then
-  ( unset_secrets; install_deps ) > "$OUT_DIR/install-after.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-after.log"); see install-after.log"; exit 1; }
+  ( without_secrets bash "$SELF" --install ) > "$OUT_DIR/install-after.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-after.log"); see install-after.log"; exit 1; }
 fi
 start_app after
-node "$OUT_DIR/capture.cjs" after "http://localhost:$APP_PORT"
+( without_secrets node "$OUT_DIR/capture.cjs" after "http://localhost:$APP_PORT" )
 stop_app

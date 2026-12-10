@@ -9,7 +9,9 @@
 # Browser. This machine's Node drives an installed Chrome/Chromium/Edge/Brave (PW_EXECUTABLE overrides).
 #   Inside an agent sandbox that cannot start a browser (Codex's, or any where macOS refuses the screen
 #   query), it stops before starting one: FAILED names browser.sh, to run outside the sandbox, and --browser-url.
-#   Playwright comes from the project, else playwright-core is fetched once into ~/.cache/pr-screenshots.
+#   Playwright comes from --repo's node_modules (start mode only), else playwright-core is fetched once into
+#   ~/.cache/pr-screenshots. Links mode never loads code from the current folder. The browser driver
+#   (capture.cjs) runs without secret variables, like the app.
 #   Nothing global is installed, no browser is downloaded. None found: FAILED naming what is missing.
 # Stopping. Stopping this script (TERM, INT, HUP) also stops the browser and the app server it started
 #   (a browser opened by browser.sh stays open).
@@ -22,9 +24,11 @@
 #   $PORT in --start (single quotes) if the tool needs a flag. Stops if --port already answers; follows the
 #   app to another port only if its own log names exactly one that was not listening before (NOTE line).
 #   No untracked .env reaches the app unless --env-file. --timeout (default 600s) waits for the app.
-#   The install and the app run the PR's code as this user, without tokens and keys: GH_TOKEN, GITHUB_TOKEN,
-#   NPM_TOKEN, NODE_AUTH_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, AWS_* and any *_TOKEN, *_SECRET,
-#   *_API_KEY, *_PASSWORD are unset for them (run.sh secret_vars). Variables in --env-file still reach the app.
+#   The install and the app run the PR's code as this user, without secret variables: tokens, keys, passwords,
+#   registry auth for npm, pnpm, yarn, bun and corepack, URLs with a password, SSH/GPG agent sockets
+#   (full list and what is kept: run.sh header). Variables in --env-file still reach the app: that is the
+#   one way to pass a token on purpose (e.g. NPM_TOKEN for a private registry; it does not reach the install).
+#   Files such as ~/.npmrc are not hidden: the PR's code can read whatever this user can.
 #   Logs: DIR/run.log, DIR/install-*.log, DIR/server-*.log.
 # Output: "RUNNER<TAB>host (browser)", then per shot:
 #   name<TAB>after.png<TAB>before.png                   both worked
@@ -83,6 +87,7 @@ find "$TMP/" -maxdepth 1 -type d -name 'pr-shots.*' -user "$(id -u)" -mtime +3 !
 cp "$HERE/capture.cjs" "$HERE/run.sh" "$OUT/"
 rm -f "$OUT"/server.pid "$OUT"/summary.tsv "$OUT"/before-*.png "$OUT"/after-*.png "$OUT"/before-*.json "$OUT"/after-*.json
 : > "$OUT/run.log"
+clean() { bash "$OUT/run.sh" --without-secrets "$@"; }   # no tokens or keys for the browser driver
 fail() { printf 'FAILED\t%s\n' "$1" | tee -a "$OUT/run.log"; exit 1; }
 
 # --- Browser on this machine (Node + an installed Chrome-family browser) ------------------------
@@ -102,9 +107,11 @@ host_ok() {
     return 1
   fi
   command -v node > /dev/null || { WHY_NOT_HOST="Node.js is not installed"; return 1; }
-  export PW_SEARCH="${REPO:-$PWD}:$CACHE/pw-core-$PW_VERSION"
+  # Only trusted folders: the repo being shot (start mode runs its code anyway) and this skill's cache.
+  # Never the current folder: in links mode it may be any folder, even a shared one like /tmp.
+  export PW_SEARCH="${REPO:+$REPO:}$CACHE/pw-core-$PW_VERSION"
   local probe code=0
-  probe="$(node "$OUT/capture.cjs" --probe 2>&1)" || code=$?
+  probe="$(clean node "$OUT/capture.cjs" --probe 2>&1)" || code=$?
   if [ "$code" = 3 ]; then
     # No Playwright library in the project: put playwright-core (a few MB, no browser) in this skill's
     # own cache folder. Nothing is installed globally and the project is not touched.
@@ -115,7 +122,7 @@ host_ok() {
     elif command -v bun > /dev/null; then
       (cd "$CACHE/pw-core-$PW_VERSION" && bun add "playwright-core@$PW_VERSION") >> "$OUT/run.log" 2>&1 || true
     fi
-    code=0; probe="$(node "$OUT/capture.cjs" --probe 2>&1)" || code=$?
+    code=0; probe="$(clean node "$OUT/capture.cjs" --probe 2>&1)" || code=$?
   fi
   [ "$code" = 0 ] || { WHY_NOT_HOST="$(printf '%s' "$probe" | tail -1)"; return 1; }
   BROWSER="$(printf '%s' "$probe" | tail -1 | cut -f2)"
@@ -159,8 +166,8 @@ if [ -n "$REPO" ]; then
     bash "$OUT/run.sh" >> "$OUT/run.log" 2>&1 &
 else
   {
-    [ -z "$BEFORE_URL" ] || node "$OUT/capture.cjs" before "$BEFORE_URL"
-    node "$OUT/capture.cjs" after "$AFTER_URL"
+    [ -z "$BEFORE_URL" ] || clean node "$OUT/capture.cjs" before "$BEFORE_URL"
+    clean node "$OUT/capture.cjs" after "$AFTER_URL"
   } >> "$OUT/run.log" 2>&1 &
 fi
 CHILD=$!

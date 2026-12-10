@@ -39,14 +39,22 @@ pid_of() {
   case "$cmd" in *"$2"*) echo "$pid" ;; *) return 1 ;; esac
 }
 browser_pid() { pid_of pid "--user-data-dir=$DIR/profile"; }
-# True only if the browser answering on port $1 is the one started here: Chrome writes its id to the
-# profile's DevToolsActivePort, so someone else's debugging endpoint on that port is never reused.
+# PIDs listening on 127.0.0.1:$1 (lsof, else ss); exit 2 if neither tool exists.
+listeners() {
+  if command -v lsof > /dev/null; then lsof -nP -iTCP@127.0.0.1:"$1" -sTCP:LISTEN -t 2> /dev/null || true
+  elif command -v ss > /dev/null; then ss -ltnpH "sport = :$1" 2> /dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 || true
+  else return 2; fi
+}
+# True only if the browser answering on port $1 is the one started here: the process listening on that
+# port must be our browser's PID, so someone else's debugging endpoint on that port is never reused.
+# Without lsof or ss, falls back to: our browser is alive and the port answers.
 ours() {
-  local id v
-  id="$(sed -n 2p "$DIR/profile/DevToolsActivePort" 2> /dev/null)" || return 1
-  [ -n "$id" ] || return 1
-  v="$(curl -s -m 2 "http://127.0.0.1:$1/json/version")" || return 1
-  case "$v" in *"$id\""*) return 0 ;; *) return 1 ;; esac
+  local pid l rc=0
+  pid="$(browser_pid)" || return 1
+  answers "$1" || return 1
+  l="$(listeners "$1")" || rc=$?
+  [ "$rc" -eq 2 ] && return 0
+  printf '%s\n' "$l" | grep -qx "$pid"
 }
 answers() { curl -s -m 2 -o /dev/null "http://127.0.0.1:$1/json/version"; }
 report() {
@@ -86,14 +94,15 @@ case "$CMD" in
     echo "$PID" > "$DIR/pid"; echo "$PORT" > "$DIR/port"
     nohup bash -c "$TIMER" pr-screenshots-timer "$PID" "$DIR" > /dev/null 2>&1 < /dev/null &
     echo $! > "$DIR/timer"
+    WHY="it did not answer on port $PORT within 20 seconds"
     for _ in $(seq 1 40); do
       ours "$PORT" && { report; exit 0; }
-      kill -0 "$PID" 2> /dev/null || break
+      kill -0 "$PID" 2> /dev/null || { WHY="it exited: $(tail -1 "$DIR/browser.log" 2> /dev/null || true)"; break; }
       sleep 0.5
     done
-    LAST="$(tail -1 "$DIR/browser.log" 2> /dev/null || true)"
+    if [ "${WHY#it exited}" = "$WHY" ] && answers "$PORT"; then WHY="port $PORT answers, but not from the browser started here"; fi
     stop_procs; rm -rf "$DIR"
-    echo "the browser did not start: $LAST" >&2; exit 1 ;;
+    echo "the browser did not start: $WHY" >&2; exit 1 ;;
   stop)
     stop_procs
     rm -rf "$DIR"; echo "stopped" ;;

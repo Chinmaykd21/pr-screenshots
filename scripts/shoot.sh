@@ -2,12 +2,16 @@
 # Take before/after screenshots. Each is a separate image; labels go in the PR text, never in the image.
 # Links mode:  shoot.sh --out DIR [--before-url URL] --after-url URL
 # Start mode:  shoot.sh --out DIR --repo DIR --base REF --head REF --start CMD --port N [--env-file FILE] [--timeout SECONDS]
+# Either mode: [--browser-url URL] connects to a browser opened by browser.sh instead of starting one.
 # DIR must hold spec.json.
 #
 # Browser. This machine's Node drives an installed Chrome/Chromium/Edge/Brave (PW_EXECUTABLE overrides).
+#   Inside an agent sandbox that cannot start a browser (Codex's, or any where macOS refuses the screen
+#   query), it stops before starting one: FAILED names browser.sh, to run outside the sandbox, and --browser-url.
 #   Playwright comes from the project, else playwright-core is fetched once into ~/.cache/pr-screenshots.
 #   Nothing global is installed, no browser is downloaded. None found: FAILED naming what is missing.
-# Stopping. Stopping this script (TERM, INT, HUP) also stops the browser and the app server it started.
+# Stopping. Stopping this script (TERM, INT, HUP) also stops the browser and the app server it started
+#   (a browser opened by browser.sh stays open).
 # Cleanup. Each start deletes /tmp/pr-shots.* folders older than 3 days (runs that crashed or were not removed).
 # Start mode. Copies the code at merge-base(BASE, HEAD) into DIR/app (working copy untouched), installs,
 #   starts, shoots "before"; then a fresh HEAD copy reusing node_modules (reinstalls only if a lockfile or
@@ -28,18 +32,23 @@ set -euo pipefail
 PW_VERSION="1.59.1"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pr-screenshots"
-# Sandboxed agents may not allow writes to the home cache: fall back to the temp folder.
-{ mkdir -p "$CACHE" && [ -w "$CACHE" ]; } 2> /dev/null || CACHE="${TMPDIR:-/tmp}/pr-screenshots-cache"
-OUT="" BEFORE_URL="" AFTER_URL="" REPO="" BASE="" HEAD="" START="" PORT="" ENV_FILE="" TIMEOUT=600
+# Sandboxed agents may not allow writes to the home folder: then this cache and the package managers'
+# caches go to the temp folder.
+if ! { mkdir -p "$CACHE" && [ -w "$CACHE" ]; } 2> /dev/null; then
+  CACHE="${TMPDIR:-/tmp}/pr-screenshots-cache"
+  export BUN_INSTALL_CACHE_DIR="$CACHE/bun" npm_config_cache="$CACHE/npm" YARN_CACHE_FOLDER="$CACHE/yarn" \
+    npm_config_store_dir="$CACHE/pnpm-store" COREPACK_HOME="$CACHE/corepack"
+fi
+OUT="" BEFORE_URL="" AFTER_URL="" REPO="" BASE="" HEAD="" START="" PORT="" ENV_FILE="" TIMEOUT=600 BROWSER_URL=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out|--before-url|--after-url|--repo|--base|--head|--start|--port|--env-file|--timeout)
+    --out|--before-url|--after-url|--repo|--base|--head|--start|--port|--env-file|--timeout|--browser-url)
       [ -n "${2:-}" ] || { echo "$1 needs a value" >&2; exit 2; }
       case "$1" in
         --out) OUT="$2" ;; --before-url) BEFORE_URL="$2" ;; --after-url) AFTER_URL="$2" ;;
         --repo) REPO="$2" ;; --base) BASE="$2" ;; --head) HEAD="$2" ;; --start) START="$2" ;;
-        --port) PORT="$2" ;; --env-file) ENV_FILE="$2" ;; --timeout) TIMEOUT="$2" ;;
+        --port) PORT="$2" ;; --env-file) ENV_FILE="$2" ;; --timeout) TIMEOUT="$2" ;; --browser-url) BROWSER_URL="$2" ;;
       esac
       shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -62,9 +71,20 @@ fail() { printf 'FAILED\t%s\n' "$1" | tee -a "$OUT/run.log"; exit 1; }
 
 # --- Browser on this machine (Node + an installed Chrome-family browser) ------------------------
 WHY_NOT_HOST="" BROWSER=""
+# An agent sandbox that cannot start a browser makes it abort on start (macOS shows "quit unexpectedly").
+# Codex marks its sandbox; any other is caught because macOS refuses it the screen size, which a browser needs.
+sandboxed() {
+  [ "${CODEX_SANDBOX:-}" = seatbelt ] && return 0
+  [ "$(uname)" = Darwin ] || return 1
+  ! osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.mainScreen.frame.size.width' > /dev/null 2>&1
+}
 host_ok() {
-  # Codex's macOS sandbox kills any browser it starts (macOS then shows "quit unexpectedly"): stop first.
-  [ "${CODEX_SANDBOX:-}" != seatbelt ] || { WHY_NOT_HOST="the agent's sandbox blocks starting a browser; run this command outside the sandbox, with the person's approval"; return 1; }
+  if [ -n "$BROWSER_URL" ]; then
+    export PW_BROWSER_URL="$BROWSER_URL"
+  elif sandboxed; then
+    WHY_NOT_HOST="this agent's sandbox cannot start a browser. Outside the sandbox, run: bash \"$HERE/browser.sh\" start ; then rerun with --browser-url and the BROWSER_URL it prints"
+    return 1
+  fi
   command -v node > /dev/null || { WHY_NOT_HOST="Node.js is not installed"; return 1; }
   export PW_SEARCH="${REPO:-$PWD}:$CACHE/pw-core-$PW_VERSION"
   local probe code=0

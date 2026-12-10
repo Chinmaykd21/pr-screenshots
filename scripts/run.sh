@@ -85,7 +85,11 @@ start_app() {
       *) return 0 ;;
     esac
     if ! kill -0 "$SERVER_PID" 2> /dev/null; then
-      echo "the app stopped before it answered on port $APP_PORT: $(last_log_line "$OUT_DIR/server-$1.log")"
+      if grep -qE 'EMFILE|too many open files' "$OUT_DIR/server-$1.log"; then
+        echo "the app's dev server cannot watch files here (too many open files, usual inside an agent sandbox); use a build + preview start command instead"
+      else
+        echo "the app stopped before it answered on port $APP_PORT: $(last_log_line "$OUT_DIR/server-$1.log")"
+      fi
       return 1
     fi
     sleep 2

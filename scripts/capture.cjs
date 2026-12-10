@@ -1,13 +1,14 @@
 // Usage: node capture.cjs <before|after> <base-url>
 //        node capture.cjs --probe     (check that a Playwright library and a browser can be found)
+//        node capture.cjs --find-browser   (print the installed browser that would be used; for browser.sh)
 // Reads $OUT_DIR/spec.json, writes $OUT_DIR/<phase>-<name>.png: one browser screen at
 // the shot's viewport, as a visitor sees it, opened at the top or scrolled to the shot's area.
 // The "after" phase also writes summary.tsv (see writeSummary).
 //
 // Playwright library: the first of playwright, playwright-core, @playwright/test found from the
 // folders in $PW_SEARCH (the project, then the skill's cache), else the normal require path.
-// Browser: $PW_EXECUTABLE, else Playwright's own Chromium, else an installed Chrome, Chromium,
-// Edge or Brave. Nothing is downloaded here.
+// Browser: an open browser at $PW_BROWSER_URL (started by browser.sh), else $PW_EXECUTABLE, else
+// Playwright's own Chromium, else an installed Chrome, Chromium, Edge or Brave. Nothing is downloaded here.
 const fs = require('fs');
 const path = require('path');
 
@@ -45,8 +46,15 @@ function installedBrowsers() {
 
 async function launch(pw) {
   const { chromium } = pw;
+  // A browser already open outside the agent's sandbox: connect to it, never start one.
+  const url = process.env.PW_BROWSER_URL;
+  if (url) {
+    try { return { browser: await chromium.connectOverCDP(url), name: `open browser at ${url}` }; } catch (e) {
+      throw new Error(`could not connect to the browser at ${url} (start it with browser.sh start): ${String(e.message || e).split('\n')[0]}`);
+    }
+  }
   // Codex's macOS sandbox makes every browser abort on start (macOS shows "quit unexpectedly").
-  if (process.env.CODEX_SANDBOX === 'seatbelt') throw new Error("the agent's sandbox blocks starting a browser; run outside the sandbox, with the person's approval");
+  if (process.env.CODEX_SANDBOX === 'seatbelt') throw new Error("the agent's sandbox cannot start a browser; use browser.sh start outside it and --browser-url");
   if (process.env.PW_EXECUTABLE) return { browser: await chromium.launch({ executablePath: process.env.PW_EXECUTABLE }), name: process.env.PW_EXECUTABLE };
   try { return { browser: await chromium.launch(), name: "Playwright's Chromium" }; } catch {}
   // Only the first installed browser is tried. If it cannot start (for example inside an agent's
@@ -251,4 +259,8 @@ async function main() {
   process.exit(0);
 }
 
+if (process.argv[2] === '--find-browser') {
+  console.log(installedBrowsers().find(b => fs.existsSync(b)) || '');
+  process.exit(0);
+}
 (process.argv[2] === '--probe' ? probe() : main()).catch(e => { console.log(String(e.message || e).split('\n')[0]); process.exit(1); });

@@ -2,10 +2,13 @@
 # A separate browser for agents whose sandbox cannot start one (shoot.sh then stops with a FAILED line
 # naming this script). Run it OUTSIDE the sandbox: the person's own terminal, or one approved command.
 #   browser.sh start [--port N]   prints "BROWSER_URL<TAB>http://127.0.0.1:N" and, on macOS, "SCREEN<TAB>W H"
+#                                 (port: a random free one unless --port is given)
 #   browser.sh stop               closes it and deletes its profile
 # Then pass --browser-url URL to shoot.sh. The browser is headless, listens on 127.0.0.1 only and uses its
-# own empty profile (no sign-ins, cookies or history) in a folder only this user can open. Any program on
-# this machine can drive it while it runs, so stop it when done; it stops itself after 8 hours.
+# own empty profile (no sign-ins, cookies or history) in a folder only this user can open. It stops itself
+# after 1 hour; stop it as soon as you are done.
+# Shared machines: 127.0.0.1 is not private to you. Any program run by ANY user on this machine can find
+# the port and drive this browser while it runs (open pages, read them). Don't run it on a shared computer.
 # Browser: $PW_EXECUTABLE, else the first installed Chrome, Chromium, Edge or Brave (the one shoot.sh uses).
 set -euo pipefail
 umask 077
@@ -14,15 +17,17 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # Per-user folder (on macOS TMPDIR is already private to the user); never a fixed, shared /tmp path.
 DIR="${TMPDIR:-/tmp}"; DIR="${DIR%/}/pr-screenshots-browser-$(id -u)"
 CMD="${1:-}"; shift || true
-PORT=9333
+PORT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) [ -n "${2:-}" ] || { echo "--port needs a value" >&2; exit 2; }; PORT="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-case "$PORT" in ''|*[!0-9]*) echo "--port must be a number" >&2; exit 2 ;; esac
-[ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || { echo "--port must be 1024-65535" >&2; exit 2; }
+if [ -n "$PORT" ]; then
+  case "$PORT" in *[!0-9]*) echo "--port must be a number" >&2; exit 2 ;; esac
+  [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || { echo "--port must be 1024-65535" >&2; exit 2; }
+fi
 
 # The folder must be a real folder (not a link) owned by this user; anything else is never touched.
 if [ -e "$DIR" ] || [ -L "$DIR" ]; then
@@ -73,15 +78,20 @@ stop_procs() {
   fi
 }
 
-# The 8-hour timer kills the browser only if that PID still is this browser; stopping the timer stops its sleep.
+# The 1-hour timer kills the browser only if that PID still is this browser; stopping the timer stops its sleep.
 # shellcheck disable=SC2016
 TIMER='trap "kill \$s 2> /dev/null; exit 0" TERM
-sleep 28800 & s=$!; wait "$s"
+sleep 3600 & s=$!; wait "$s"
 case "$(ps -ww -o command= -p "$1" 2> /dev/null)" in *"--user-data-dir=$2/profile"*) kill "$1" ;; esac'
 
 case "$CMD" in
   start)
     if [ -f "$DIR/port" ] && browser_pid > /dev/null && ours "$(cat "$DIR/port")"; then report; exit 0; fi
+    # No --port: a random free port (the system picks it), so the browser is not at a well-known address.
+    if [ -z "$PORT" ]; then
+      PORT="$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')" \
+        && [ -n "$PORT" ] || { echo "could not pick a free port (is Node.js installed?); pass --port N" >&2; exit 1; }
+    fi
     if answers "$PORT"; then echo "port $PORT is already in use by another program; pick another with --port" >&2; exit 1; fi
     EXE="${PW_EXECUTABLE:-$(node "$HERE/capture.cjs" --find-browser)}"
     [ -n "$EXE" ] || { echo "no browser found: install Google Chrome (or Chromium/Edge/Brave), or set PW_EXECUTABLE" >&2; exit 1; }

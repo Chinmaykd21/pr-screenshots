@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Take before/after screenshots. Each is a separate image; labels go in the PR text, never in the image.
-# Links mode:  shoot.sh --out DIR [--before-url URL] --after-url URL
+# Links mode:  shoot.sh --out DIR [--before-url URL] --after-url URL   (http:// or https:// URLs only)
 # Start mode:  shoot.sh --out DIR --repo DIR --base REF --head REF --start CMD --port N [--env-file FILE] [--timeout SECONDS]
 # Either mode: [--browser-url URL] connects to a browser opened by browser.sh instead of starting one
 #   (127.0.0.1, localhost or [::1] only).
@@ -13,7 +13,7 @@
 #   Nothing global is installed, no browser is downloaded. None found: FAILED naming what is missing.
 # Stopping. Stopping this script (TERM, INT, HUP) also stops the browser and the app server it started
 #   (a browser opened by browser.sh stays open).
-# Cleanup. Each start deletes this user's /tmp/pr-shots.* folders older than 3 days (crashed or not removed).
+# Cleanup. Each start deletes this user's ${TMPDIR:-/tmp}/pr-shots.* folders older than 3 days (crashed or not removed).
 # --out must be a scratch folder (mktemp -d): not /, not home, not inside a git repo.
 # Start mode. Copies the code at merge-base(BASE, HEAD) into DIR/app (working copy untouched), installs,
 #   starts, shoots "before"; then a fresh HEAD copy reusing node_modules (reinstalls only if a lockfile or
@@ -22,6 +22,9 @@
 #   $PORT in --start (single quotes) if the tool needs a flag. Stops if --port already answers; follows the
 #   app to another port only if its own log names exactly one that was not listening before (NOTE line).
 #   No untracked .env reaches the app unless --env-file. --timeout (default 600s) waits for the app.
+#   The install and the app run the PR's code as this user, without tokens and keys: GH_TOKEN, GITHUB_TOKEN,
+#   NPM_TOKEN, NODE_AUTH_TOKEN, ANTHROPIC_API_KEY, OPENAI_API_KEY, AWS_* and any *_TOKEN, *_SECRET,
+#   *_API_KEY, *_PASSWORD are unset for them (run.sh secret_vars). Variables in --env-file still reach the app.
 #   Logs: DIR/run.log, DIR/install-*.log, DIR/server-*.log.
 # Output: "RUNNER<TAB>host (browser)", then per shot:
 #   name<TAB>after.png<TAB>before.png                   both worked
@@ -70,9 +73,13 @@ if [ -n "$REPO" ]; then
   [ -n "$BASE" ] && [ -n "$HEAD" ] && [ -n "$START" ] && [ -n "$PORT" ] || { echo "start mode needs --base --head --start --port" >&2; exit 2; }
 else
   [ -n "$AFTER_URL" ] || { echo "links mode needs --after-url" >&2; exit 2; }
+  for u in "$BEFORE_URL" "$AFTER_URL"; do
+    case "$u" in ''|http://?*|https://?*) ;; *) printf 'FAILED\tlinks mode takes only http:// or https:// URLs, not %s\n' "$u"; exit 1 ;; esac
+  done
 fi
-touch "$OUT"   # this run's folder is never "older than 3 days", even when /tmp is a link (macOS)
-find /tmp/ -maxdepth 1 -type d -name 'pr-shots.*' -user "$(id -u)" -mtime +3 ! -path "$OUT" -exec rm -rf {} + 2> /dev/null || true
+TMP="${TMPDIR:-/tmp}"; TMP="${TMP%/}"
+touch "$OUT"   # this run's folder is never "older than 3 days", even when the temp folder is a link (macOS)
+find "$TMP/" -maxdepth 1 -type d -name 'pr-shots.*' -user "$(id -u)" -mtime +3 ! -path "$OUT" -exec rm -rf {} + 2> /dev/null || true
 cp "$HERE/capture.cjs" "$HERE/run.sh" "$OUT/"
 rm -f "$OUT"/server.pid "$OUT"/summary.tsv "$OUT"/before-*.png "$OUT"/after-*.png "$OUT"/before-*.json "$OUT"/after-*.json
 : > "$OUT/run.log"

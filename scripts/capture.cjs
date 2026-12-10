@@ -5,8 +5,10 @@
 // the shot's viewport, as a visitor sees it, opened at the top or scrolled to the shot's area.
 // The "after" phase also writes summary.tsv (see writeSummary).
 //
-// Playwright library: the first of playwright, playwright-core, @playwright/test found from the
-// folders in $PW_SEARCH (the project, then the skill's cache), else the normal require path.
+// Playwright library: the first of playwright, playwright-core, @playwright/test found at
+// <dir>/node_modules/<name> for the folders in $PW_SEARCH (the project, then the skill's cache).
+// Nowhere else: no parent folders, no global path, so a node_modules planted in a shared folder never runs.
+// Links mode: <base-url> must be an http:// or https:// URL.
 // Browser: an open browser at $PW_BROWSER_URL (started by browser.sh), else $PW_EXECUTABLE, else
 // Playwright's own Chromium, else an installed Chrome, Chromium, Edge or Brave. Nothing is downloaded here.
 const fs = require('fs');
@@ -17,8 +19,9 @@ const OUT = process.env.OUT_DIR;
 function loadPlaywright() {
   const dirs = (process.env.PW_SEARCH || '').split(path.delimiter).filter(Boolean);
   for (const name of ['playwright', 'playwright-core', '@playwright/test']) {
-    for (const dir of [...dirs, null]) {
-      try { return require(dir ? require.resolve(name, { paths: [dir] }) : name); } catch {}
+    for (const dir of dirs) {
+      const p = path.join(path.resolve(dir), 'node_modules', name);
+      if (fs.existsSync(path.join(p, 'package.json'))) { try { return require(p); } catch {} }
     }
   }
   return null;
@@ -176,6 +179,9 @@ async function probe() {
 
 async function main() {
   const [phase, baseUrl] = process.argv.slice(2);
+  let base = null;
+  try { base = new URL(baseUrl); } catch {}
+  if (!base || !/^https?:$/.test(base.protocol)) throw new Error(`only http:// or https:// URLs can be captured, not ${baseUrl}`);
   const pw = loadPlaywright();
   if (!pw) throw new Error('no Playwright library found');
   const spec = JSON.parse(fs.readFileSync(`${OUT}/spec.json`, 'utf8'));

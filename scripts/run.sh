@@ -4,6 +4,8 @@
 #   run.sh                install, start, shoot "before"; start a fresh HEAD copy, shoot "after"
 # Env: OUT_DIR (spec.json, change.patch, capture.cjs), APP_DIR (code at the fork point),
 #      HEAD_ARCHIVE (tar of the pinned HEAD), START_CMD, APP_PORT, START_TIMEOUT (seconds), ENV_FILE (optional).
+# Secrets: the install and the app run the PR's code, so they get this environment without tokens and keys
+#   (see secret_vars); only the variables in ENV_FILE are set again, for the app.
 set -euo pipefail
 
 detect_pm() {
@@ -25,6 +27,12 @@ if [ "${1:-}" = --detect ]; then
   [ -n "${2:-}" ] || { echo "--detect needs a directory" >&2; exit 2; }
   detect_pm "$2"; exit 0
 fi
+
+# Names of exported variables that hold credentials. They are unset only in the install and app subshells.
+secret_vars() {
+  compgen -e | grep -E '^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|AWS_.*|.*_TOKEN|.*_SECRET|.*_API_KEY|.*_PASSWORD)$' || true
+}
+unset_secrets() { local v; for v in $(secret_vars); do unset "$v"; done; }
 
 # pnpm and yarn come from corepack when they are not installed themselves.
 tool() { if command -v "$1" > /dev/null; then echo "$1"; else echo "corepack $1"; fi; }
@@ -65,6 +73,7 @@ start_app() {
   APP_PORT="$REQUESTED_PORT"
   set -m   # the app gets its own process group, so stopping it stops everything it started
   (
+    unset_secrets
     if [ -n "${ENV_FILE:-}" ]; then set -a; . "$ENV_FILE"; set +a; fi
     PORT="$APP_PORT" exec bash -c "$START_CMD"
   ) < /dev/null > "$OUT_DIR/server-$1.log" 2>&1 &
@@ -118,7 +127,7 @@ if port_busy; then echo "port $APP_PORT is already in use by another program; st
 command -v lsof > /dev/null || command -v ss > /dev/null && PORTS_SNAPSHOT_OK=1
 PORTS_BEFORE="$(listening_ports)"
 
-install_deps > "$OUT_DIR/install-before.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-before.log"); see install-before.log"; exit 1; }
+( unset_secrets; install_deps ) > "$OUT_DIR/install-before.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-before.log"); see install-before.log"; exit 1; }
 start_app before
 node "$OUT_DIR/capture.cjs" before "http://localhost:$APP_PORT" || true
 stop_app
@@ -135,7 +144,7 @@ done < <(find "$APP_DIR" -type d -name node_modules -prune -print)
 APP_DIR="$AFTER_APP_DIR"
 cd "$APP_DIR"
 if grep -qE '^diff --git a/(.*/)?(package\.json|pnpm-lock\.yaml|yarn\.lock|package-lock\.json|bun\.lockb?) ' "$OUT_DIR/change.patch"; then
-  install_deps > "$OUT_DIR/install-after.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-after.log"); see install-after.log"; exit 1; }
+  ( unset_secrets; install_deps ) > "$OUT_DIR/install-after.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-after.log"); see install-after.log"; exit 1; }
 fi
 start_app after
 node "$OUT_DIR/capture.cjs" after "http://localhost:$APP_PORT"

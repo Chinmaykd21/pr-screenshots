@@ -22,7 +22,7 @@ done
 printf '%s\n' "$HEADING" | grep -qiE '^[[:space:]]{0,3}#+[[:space:]]+.*screenshot' || { echo "--heading must be a heading containing 'Screenshot'" >&2; exit 2; }
 [ -n "$SHOW" ] || head -1 "$FILE" | grep -qiE '^[[:space:]]{0,3}#+[[:space:]]+Screenshot' || { echo "section file must start with a heading whose text starts with 'Screenshot'" >&2; exit 2; }
 
-WORK="$(mktemp -d /tmp/pr-shots-body.XXXXXX)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/pr-shots-body.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 gh pr view "$PR" --repo "$REPO" --json body --jq .body | tr -d '\r' > "$WORK/old.md"
 

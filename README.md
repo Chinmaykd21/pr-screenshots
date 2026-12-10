@@ -10,14 +10,31 @@ Claude Code:
 git clone https://github.com/Chinmaykd21/pr-screenshots.git ~/.claude/skills/pr-screenshots
 ```
 
-Codex and other agents (link the same copy):
+Codex and other agents, if you also use Claude Code (link the same copy):
 
 ```bash
 mkdir -p ~/.agents/skills
 ln -s ~/.claude/skills/pr-screenshots ~/.agents/skills/pr-screenshots
 ```
 
-For one project only, clone into that project's `.claude/skills/pr-screenshots`. Update with `git -C ~/.claude/skills/pr-screenshots pull`.
+Codex only (no Claude Code):
+
+```bash
+git clone https://github.com/Chinmaykd21/pr-screenshots.git ~/.agents/skills/pr-screenshots
+```
+
+For one project only, clone into that project's `.claude/skills/pr-screenshots`. Update with `git -C <install folder> pull`.
+
+## Uninstall
+
+```bash
+bash ~/.claude/skills/pr-screenshots/scripts/browser.sh stop   # only if you started it
+rm -rf ~/.agents/skills/pr-screenshots      # the Codex link, or the Codex-only copy
+rm -rf ~/.claude/skills/pr-screenshots      # the Claude Code copy
+rm -rf ~/.cache/pr-screenshots              # cached playwright-core
+```
+
+Images already uploaded stay in your secret gists ("PR screenshots: ..."); delete them on GitHub if you no longer want them.
 
 ## Requirements
 
@@ -27,7 +44,13 @@ For one project only, clone into that project's `.claude/skills/pr-screenshots`.
 
 > Add screenshots to PR #123: the home page header.
 
-Or run `/pr-screenshots`. See `SKILL.md` for how it works.
+Or invoke it directly: `/pr-screenshots` in Claude Code, `$pr-screenshots` in Codex. See `SKILL.md` for how it works.
+
+## What it runs
+
+Links mode (you give before/after URLs) only opens those pages (http:// or https:// only).
+
+Start mode checks out the PR, runs its install and start commands as you (just like `npm install` and `npm run dev` on a checkout), and screenshots the local app. Tokens and keys in your environment (`GH_TOKEN`, `NPM_TOKEN`, `AWS_*`, any `*_TOKEN`, `*_SECRET`, `*_API_KEY`, `*_PASSWORD`, ...) are removed for those commands; values in an `--env-file` you pass still reach the app. The code can still read your files, so the agent asks before running a PR from a fork or another author.
 
 ## Sandboxed agents
 
@@ -37,12 +60,14 @@ Some agent sandboxes (Codex's, for example) cannot start a browser. The skill de
 bash ~/.claude/skills/pr-screenshots/scripts/browser.sh start
 ```
 
-It prints a `BROWSER_URL`; the agent passes it as `--browser-url`. Run `browser.sh stop` when done (it also stops itself after 8 hours).
+It prints a `BROWSER_URL` (a random free port; `--port N` picks one); the agent passes it as `--browser-url`. Run `browser.sh stop` when done (it also stops itself after 1 hour).
 
-What it exposes: a headless browser with an empty, throwaway profile (no sign-ins, cookies or history), reachable only from this machine (127.0.0.1). Web pages cannot drive it, and the skill only connects to a local browser. Any program on this machine can drive it while it runs, so don't leave it running on a shared computer.
+What it exposes: a headless browser with an empty, throwaway profile (no sign-ins, cookies or history), reachable only from this machine (127.0.0.1). Web pages cannot drive it, and the skill only connects to a local browser.
+
+**Shared machines:** 127.0.0.1 is not private to you. Any program run by any user on this machine can find the port and drive that browser while it runs. Don't use it on a shared computer, and stop it when done.
 
 Inside a sandbox, use a build + run start command (for example `nuxt build` then `node .output/server/index.mjs`), not a dev server: dev servers that watch files fail there.
 
 ## Privacy
 
-Secret gists are unlisted, but **anyone with the link can view them**. Don't capture pages that show private data.
+Secret gists are unlisted, not private: **anyone with the link can view them, without signing in**. This matters most for private repos: the link sits in the PR description, so anyone who sees the PR text (or is sent the link) can open the images, even without access to the repo. Don't capture pages that show private data. The agent asks before uploading, and shows any "not captured" message before it goes into the PR; it skips that ask only if your own message says "no confirm".

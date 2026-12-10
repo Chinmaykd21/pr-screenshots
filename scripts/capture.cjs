@@ -45,13 +45,17 @@ function installedBrowsers() {
 
 async function launch(pw) {
   const { chromium } = pw;
+  // Codex's macOS sandbox makes every browser abort on start (macOS shows "quit unexpectedly").
+  if (process.env.CODEX_SANDBOX === 'seatbelt') throw new Error("the agent's sandbox blocks starting a browser; run outside the sandbox, with the person's approval");
   if (process.env.PW_EXECUTABLE) return { browser: await chromium.launch({ executablePath: process.env.PW_EXECUTABLE }), name: process.env.PW_EXECUTABLE };
   try { return { browser: await chromium.launch(), name: "Playwright's Chromium" }; } catch {}
-  for (const p of installedBrowsers()) {
-    if (!fs.existsSync(p)) continue;
-    try { return { browser: await chromium.launch({ executablePath: p }), name: p }; } catch {}
+  // Only the first installed browser is tried. If it cannot start (for example inside an agent's
+  // sandbox), the others fail the same way, and each crash opens a "quit unexpectedly" dialog.
+  const p = installedBrowsers().find(b => fs.existsSync(b));
+  if (!p) throw new Error('no browser found: install Google Chrome (or Chromium/Edge), or set PW_EXECUTABLE to one');
+  try { return { browser: await chromium.launch({ executablePath: p }), name: p }; } catch (e) {
+    throw new Error(`${p} could not start: ${String(e.message || e).split('\n')[0]}`);
   }
-  throw new Error('no browser found: install Google Chrome (or Chromium/Edge), or set PW_EXECUTABLE to one');
 }
 
 // Dev servers draw their own tools on the page (Nuxt DevTools pill and its install prompt, Vue

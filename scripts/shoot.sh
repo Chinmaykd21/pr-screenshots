@@ -63,6 +63,8 @@ fail() { printf 'FAILED\t%s\n' "$1" | tee -a "$OUT/run.log"; exit 1; }
 # --- Browser on this machine (Node + an installed Chrome-family browser) ------------------------
 WHY_NOT_HOST="" BROWSER=""
 host_ok() {
+  # Codex's macOS sandbox kills any browser it starts (macOS then shows "quit unexpectedly"): stop first.
+  [ "${CODEX_SANDBOX:-}" != seatbelt ] || { WHY_NOT_HOST="the agent's sandbox blocks starting a browser; run this command outside the sandbox, with the person's approval"; return 1; }
   command -v node > /dev/null || { WHY_NOT_HOST="Node.js is not installed"; return 1; }
   export PW_SEARCH="${REPO:-$PWD}:$CACHE/pw-core-$PW_VERSION"
   local probe code=0
@@ -73,7 +75,7 @@ host_ok() {
     echo "fetching playwright-core@$PW_VERSION into $CACHE" >> "$OUT/run.log"
     mkdir -p "$CACHE/pw-core-$PW_VERSION"
     if command -v npm > /dev/null; then
-      npm install --prefix "$CACHE/pw-core-$PW_VERSION" --no-audit --no-fund --no-save "playwright-core@$PW_VERSION" >> "$OUT/run.log" 2>&1 || true
+      npm install --prefix "$CACHE/pw-core-$PW_VERSION" --cache "$CACHE/npm" --no-audit --no-fund --no-save "playwright-core@$PW_VERSION" >> "$OUT/run.log" 2>&1 || true
     elif command -v bun > /dev/null; then
       (cd "$CACHE/pw-core-$PW_VERSION" && bun add "playwright-core@$PW_VERSION") >> "$OUT/run.log" 2>&1 || true
     fi

@@ -88,6 +88,11 @@ if [ -n "$REPO" ]; then
   [ -n "$BASE" ] && [ -n "$HEAD" ] && [ -n "$START" ] && [ -n "$PORT" ] || bad_arg "start mode needs --base --head --start --port"
   case "$PORT" in *[!0-9]*|0*|??????*) bad_arg "--port must be a number from 1024 to 65535, not $PORT" ;; esac
   [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || bad_arg "--port must be a number from 1024 to 65535, not $PORT"
+  [ -d "$REPO" ] || bad_arg "--repo folder does not exist: $REPO"
+  git -C "$REPO" rev-parse --git-dir > /dev/null 2>&1 || bad_arg "--repo is not a git repository: $REPO"
+  for ref in "$BASE" "$HEAD"; do
+    git -C "$REPO" rev-parse --verify -q "$ref^{commit}" > /dev/null || bad_arg "unknown git ref in $REPO: $ref (git fetch first, or check the name)"
+  done
 else
   [ -n "$AFTER_URL" ] || bad_arg "links mode needs --after-url"
   for u in "$BEFORE_URL" "$AFTER_URL"; do
@@ -155,7 +160,7 @@ printf 'RUNNER\thost (%s)\n' "$BROWSER"
 # --- Run ------------------------------------------------------------------------------------------
 set +e
 if [ -n "$REPO" ]; then
-  FORK="$(git -C "$REPO" merge-base "$BASE" "$HEAD")" || fail "could not find where $HEAD branched off $BASE"
+  FORK="$(git -C "$REPO" merge-base "$BASE" "$HEAD")" || fail "$BASE and $HEAD have no common history (no merge base)"
   git -C "$REPO" diff --binary "$FORK" "$HEAD" > "$OUT/change.patch"
   git -C "$REPO" archive "$HEAD" > "$OUT/head.tar"
 fi

@@ -9,6 +9,7 @@
 # after 1 hour; stop it as soon as you are done.
 # Shared machines: 127.0.0.1 is not private to you. Any program run by ANY user on this machine can find
 # the port and drive this browser while it runs (open pages, read them). Don't run it on a shared computer.
+# One start or stop at a time: a second one waits for the lock (up to 60s), then reports the same browser.
 # Browser: $PW_EXECUTABLE, else the first installed Chrome, Chromium, Edge or Brave (the one shoot.sh uses).
 set -euo pipefail
 umask 077
@@ -44,6 +45,33 @@ pid_of() {
   case "$cmd" in *"$2"*) echo "$pid" ;; *) return 1 ;; esac
 }
 browser_pid() { pid_of pid "--user-data-dir=$DIR/profile"; }
+
+# Lock: mkdir is atomic, so only one start/stop runs at a time. A lock left by a run that died is removed.
+LOCK="$DIR.lock"
+unlock() { rm -rf "$LOCK"; }
+lock() {
+  local end=$(( SECONDS + 60 )) holder
+  while ! mkdir -m 700 "$LOCK" 2> /dev/null; do
+    if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+      [ -d "$LOCK" ] && [ ! -L "$LOCK" ] && [ -O "$LOCK" ] || { echo "$LOCK is not this user's own folder; remove it" >&2; exit 1; }
+    fi
+    holder="$(cat "$LOCK/pid" 2> /dev/null || true)"
+    case "$holder" in
+      ''|*[!0-9]*) [ "$SECONDS" -lt "$end" ] || unlock ;;   # no owner written after 60s: stale
+      *) kill -0 "$holder" 2> /dev/null || unlock ;;          # its owner is gone: stale
+    esac
+    [ "$SECONDS" -lt $(( end + 5 )) ] || { echo "another browser.sh start or stop is still running; try again" >&2; exit 1; }
+    sleep 0.3
+  done
+  echo $$ > "$LOCK/pid"
+  trap unlock EXIT
+}
+# Something listens on port $1 on any address (lsof/ss), or it answers HTTP.
+port_taken() {
+  if command -v lsof > /dev/null; then [ -n "$(lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2> /dev/null)" ] && return 0
+  elif command -v ss > /dev/null; then [ -n "$(ss -ltnH "sport = :$1" 2> /dev/null)" ] && return 0; fi
+  answers "$1"
+}
 # PIDs listening on 127.0.0.1:$1 (lsof, else ss); exit 2 if neither tool exists.
 listeners() {
   if command -v lsof > /dev/null; then lsof -nP -iTCP@127.0.0.1:"$1" -sTCP:LISTEN -t 2> /dev/null || true
@@ -61,7 +89,7 @@ ours() {
   [ "$rc" -eq 2 ] && return 0
   printf '%s\n' "$l" | grep -qx "$pid"
 }
-answers() { curl -s -m 2 -o /dev/null "http://127.0.0.1:$1/json/version"; }
+answers() { curl -s -m 1 -o /dev/null "http://127.0.0.1:$1/json/version"; }
 report() {
   printf 'BROWSER_URL\thttp://127.0.0.1:%s\n' "$(cat "$DIR/port")"
   if [ "$(uname)" = Darwin ]; then
@@ -86,16 +114,17 @@ case "$(ps -ww -o command= -p "$1" 2> /dev/null)" in *"--user-data-dir=$2/profil
 
 case "$CMD" in
   start)
+    lock
     if [ -f "$DIR/port" ] && browser_pid > /dev/null && ours "$(cat "$DIR/port")"; then report; exit 0; fi
     # No --port: a random free port (the system picks it), so the browser is not at a well-known address.
     if [ -z "$PORT" ]; then
       PORT="$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')" \
         && [ -n "$PORT" ] || { echo "could not pick a free port (is Node.js installed?); pass --port N" >&2; exit 1; }
     fi
-    if answers "$PORT"; then echo "port $PORT is already in use by another program; pick another with --port" >&2; exit 1; fi
+    if port_taken "$PORT"; then echo "port $PORT is already in use by another program; pick another with --port" >&2; exit 1; fi
     EXE="${PW_EXECUTABLE:-$(node "$HERE/capture.cjs" --find-browser)}"
     [ -n "$EXE" ] || { echo "no browser found: install Google Chrome (or Chromium/Edge/Brave), or set PW_EXECUTABLE" >&2; exit 1; }
-    stop_procs
+    stop_procs   # an old browser of ours that no longer answers (we hold the lock, so no other start is running)
     rm -rf "$DIR" && mkdir -m 700 "$DIR" && mkdir "$DIR/profile"
     nohup "$EXE" --user-data-dir="$DIR/profile" --headless --remote-debugging-address=127.0.0.1 --remote-debugging-port="$PORT" \
       --no-first-run --no-default-browser-check --disable-extensions about:blank \
@@ -103,17 +132,24 @@ case "$CMD" in
     PID=$!
     echo "$PID" > "$DIR/pid"; echo "$PORT" > "$DIR/port"
     nohup bash -c "$TIMER" pr-screenshots-timer "$PID" "$DIR" > /dev/null 2>&1 < /dev/null &
-    echo $! > "$DIR/timer"
+    TPID=$!; echo "$TPID" > "$DIR/timer"
     WHY="it did not answer on port $PORT within 20 seconds"
-    for _ in $(seq 1 40); do
+    end=$(( SECONDS + 20 ))
+    while [ "$SECONDS" -lt "$end" ]; do
       ours "$PORT" && { report; exit 0; }
       kill -0 "$PID" 2> /dev/null || { WHY="it exited: $(tail -1 "$DIR/browser.log" 2> /dev/null || true)"; break; }
       sleep 0.5
     done
     if [ "${WHY#it exited}" = "$WHY" ] && answers "$PORT"; then WHY="port $PORT answers, but not from the browser started here"; fi
-    stop_procs; rm -rf "$DIR"
+    # Stop only what this run started.
+    kill "$TPID" 2> /dev/null || true
+    kill "$PID" 2> /dev/null || true
+    for _ in $(seq 1 20); do kill -0 "$PID" 2> /dev/null || break; sleep 0.5; done
+    kill -9 "$PID" 2> /dev/null || true
+    rm -rf "$DIR"
     echo "the browser did not start: $WHY" >&2; exit 1 ;;
   stop)
+    lock
     stop_procs
     rm -rf "$DIR"; echo "stopped" ;;
   *) echo "usage: browser.sh start [--port N] | stop" >&2; exit 2 ;;

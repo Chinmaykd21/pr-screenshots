@@ -79,7 +79,11 @@ if [ "${1:-}" = --install ]; then install_deps; exit; fi
 FIRST_PATH="$(node -p 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).shots[0].path; typeof p === "string" && /^\/(?![\/\\])/.test(p) ? p : "/"' "$OUT_DIR/spec.json")"
 status_for() { curl -s -o /dev/null -m 10 -w '%{http_code}' "http://localhost:$1$FIRST_PATH" || true; }
 status() { status_for "$APP_PORT"; }
-port_busy() { [ "$(status)" != 000 ]; }
+# Busy if anything listens on the port (even a program that never answers HTTP), or it answers.
+port_busy() {
+  if command -v lsof > /dev/null && [ -n "$(lsof -nP -iTCP:"$APP_PORT" -sTCP:LISTEN -t 2> /dev/null)" ]; then return 0; fi
+  [ "$(status)" != 000 ]
+}
 listening_ports() {
   if command -v lsof > /dev/null; then
     lsof -nP -iTCP -sTCP:LISTEN 2> /dev/null | sed -nE 's/.*:([0-9]+) \(LISTEN\).*/\1/p' | sort -nu
@@ -88,6 +92,11 @@ listening_ports() {
   fi
 }
 last_log_line() { grep -v '^[[:space:]]*$' "$1" | tail -1 | cut -c1-300 || true; }
+# The line that says why the app stopped: the first error line, else the last line.
+error_line() {
+  local l; l="$(grep -m1 -E 'EADDRINUSE|EACCES|[A-Za-z]*Error: |ERR!|error:' "$1" | cut -c1-300 || true)"
+  [ -n "$l" ] && echo "$l" || last_log_line "$1"
+}
 readiness_port() {
   local log="$1" ports
   ports="$(sed "s/$(printf '\033')\[[0-9;]*m//g" "$log" | grep -Eio '(ready|local|listening).*https?://(localhost|127\.0\.0\.1|\[::1\]):[0-9]+' | grep -Eo 'https?://(localhost|127\.0\.0\.1|\[::1\]):[0-9]+' | sed -E 's#.*:([0-9]+)$#\1#' | sort -nu || true)"
@@ -123,7 +132,9 @@ start_app() {
       if grep -qE 'EMFILE|too many open files' "$OUT_DIR/server-$1.log"; then
         echo "the app's dev server cannot watch files here (too many open files, usual inside an agent sandbox); use a build + preview start command instead"
       else
-        echo "the app stopped before it answered on port $APP_PORT: $(last_log_line "$OUT_DIR/server-$1.log")"
+        local rc=0 why; wait "$SERVER_PID" 2> /dev/null || rc=$?
+        why="$(error_line "$OUT_DIR/server-$1.log")"
+        echo "the app stopped (exit code $rc) before it answered on port $APP_PORT${why:+: $why}"
       fi
       return 1
     fi

@@ -4,13 +4,15 @@
 #   browser.sh start [--port N]   prints "BROWSER_URL<TAB>http://127.0.0.1:N" and, on macOS, "SCREEN<TAB>W H"
 #   browser.sh stop               closes it and deletes its profile
 # Then pass --browser-url URL to shoot.sh. The browser is headless, listens on 127.0.0.1 only and uses its
-# own empty profile (no sign-ins, cookies or history). Any program on this machine can drive it while it
-# runs, so stop it when done; it stops itself after 8 hours. Browser: $PW_EXECUTABLE, else the first
-# installed Chrome, Chromium, Edge or Brave (the same one shoot.sh would use).
+# own empty profile (no sign-ins, cookies or history) in a folder only this user can open. Any program on
+# this machine can drive it while it runs, so stop it when done; it stops itself after 8 hours.
+# Browser: $PW_EXECUTABLE, else the first installed Chrome, Chromium, Edge or Brave (the one shoot.sh uses).
 set -euo pipefail
+umask 077
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-DIR="/tmp/pr-screenshots-browser"
+# Per-user folder (on macOS TMPDIR is already private to the user); never a fixed, shared /tmp path.
+DIR="${TMPDIR:-/tmp}"; DIR="${DIR%/}/pr-screenshots-browser-$(id -u)"
 CMD="${1:-}"; shift || true
 PORT=9333
 while [ $# -gt 0 ]; do
@@ -19,8 +21,33 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$PORT" in ''|*[!0-9]*) echo "--port must be a number" >&2; exit 2 ;; esac
+[ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || { echo "--port must be 1024-65535" >&2; exit 2; }
 
-alive() { [ -f "$DIR/pid" ] && kill -0 "$(cat "$DIR/pid")" 2> /dev/null; }
+# The folder must be a real folder (not a link) owned by this user; anything else is never touched.
+if [ -e "$DIR" ] || [ -L "$DIR" ]; then
+  [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ -O "$DIR" ] || { echo "$DIR is not this user's own folder; remove it or set TMPDIR" >&2; exit 1; }
+fi
+
+# Prints the PID in pid file $1 only while that process's command line still contains $2,
+# so a PID reused by an unrelated program is never killed.
+pid_of() {
+  local pid cmd
+  pid="$(cat "$DIR/$1" 2> /dev/null)" || return 1
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  cmd="$(ps -ww -o command= -p "$pid" 2> /dev/null)" || return 1
+  case "$cmd" in *"$2"*) echo "$pid" ;; *) return 1 ;; esac
+}
+browser_pid() { pid_of pid "--user-data-dir=$DIR/profile"; }
+# True only if the browser answering on port $1 is the one started here: Chrome writes its id to the
+# profile's DevToolsActivePort, so someone else's debugging endpoint on that port is never reused.
+ours() {
+  local id v
+  id="$(sed -n 2p "$DIR/profile/DevToolsActivePort" 2> /dev/null)" || return 1
+  [ -n "$id" ] || return 1
+  v="$(curl -s -m 2 "http://127.0.0.1:$1/json/version")" || return 1
+  case "$v" in *"$id\""*) return 0 ;; *) return 1 ;; esac
+}
 answers() { curl -s -m 2 -o /dev/null "http://127.0.0.1:$1/json/version"; }
 report() {
   printf 'BROWSER_URL\thttp://127.0.0.1:%s\n' "$(cat "$DIR/port")"
@@ -28,36 +55,47 @@ report() {
     printf 'SCREEN\t%s\n' "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); var s = $.NSScreen.mainScreen.frame.size; s.width + " " + s.height' 2> /dev/null || echo unknown)"
   fi
 }
+stop_procs() {
+  local pid
+  if pid="$(pid_of timer "$DIR")"; then kill "$pid" 2> /dev/null || true; fi
+  if pid="$(browser_pid)"; then
+    kill "$pid" 2> /dev/null || true
+    for _ in $(seq 1 20); do kill -0 "$pid" 2> /dev/null || return 0; sleep 0.5; done
+    if browser_pid > /dev/null; then kill -9 "$pid" 2> /dev/null || true; fi
+  fi
+}
+
+# The 8-hour timer kills the browser only if that PID still is this browser; stopping the timer stops its sleep.
+# shellcheck disable=SC2016
+TIMER='trap "kill \$s 2> /dev/null; exit 0" TERM
+sleep 28800 & s=$!; wait "$s"
+case "$(ps -ww -o command= -p "$1" 2> /dev/null)" in *"--user-data-dir=$2/profile"*) kill "$1" ;; esac'
 
 case "$CMD" in
   start)
-    if alive && answers "$(cat "$DIR/port")"; then report; exit 0; fi
+    if [ -f "$DIR/port" ] && browser_pid > /dev/null && ours "$(cat "$DIR/port")"; then report; exit 0; fi
     if answers "$PORT"; then echo "port $PORT is already in use by another program; pick another with --port" >&2; exit 1; fi
     EXE="${PW_EXECUTABLE:-$(node "$HERE/capture.cjs" --find-browser)}"
     [ -n "$EXE" ] || { echo "no browser found: install Google Chrome (or Chromium/Edge/Brave), or set PW_EXECUTABLE" >&2; exit 1; }
-    if [ -f "$DIR/timer" ]; then pkill -P "$(cat "$DIR/timer")" 2> /dev/null || true; fi
-    rm -rf "$DIR" && mkdir -p "$DIR/profile"
-    nohup "$EXE" --headless --remote-debugging-address=127.0.0.1 --remote-debugging-port="$PORT" \
-      --user-data-dir="$DIR/profile" --no-first-run --no-default-browser-check --disable-extensions about:blank \
+    stop_procs
+    rm -rf "$DIR" && mkdir -m 700 "$DIR" && mkdir "$DIR/profile"
+    nohup "$EXE" --user-data-dir="$DIR/profile" --headless --remote-debugging-address=127.0.0.1 --remote-debugging-port="$PORT" \
+      --no-first-run --no-default-browser-check --disable-extensions about:blank \
       > "$DIR/browser.log" 2>&1 < /dev/null &
     PID=$!
     echo "$PID" > "$DIR/pid"; echo "$PORT" > "$DIR/port"
-    nohup bash -c "sleep 28800; kill $PID 2> /dev/null" > /dev/null 2>&1 < /dev/null &
+    nohup bash -c "$TIMER" pr-screenshots-timer "$PID" "$DIR" > /dev/null 2>&1 < /dev/null &
     echo $! > "$DIR/timer"
     for _ in $(seq 1 40); do
-      answers "$PORT" && { report; exit 0; }
+      ours "$PORT" && { report; exit 0; }
       kill -0 "$PID" 2> /dev/null || break
       sleep 0.5
     done
-    echo "the browser did not start: $(tail -1 "$DIR/browser.log" 2> /dev/null)" >&2; exit 1 ;;
+    LAST="$(tail -1 "$DIR/browser.log" 2> /dev/null || true)"
+    stop_procs; rm -rf "$DIR"
+    echo "the browser did not start: $LAST" >&2; exit 1 ;;
   stop)
-    if alive; then
-      PID="$(cat "$DIR/pid")"; kill "$PID" 2> /dev/null || true
-      for _ in $(seq 1 20); do kill -0 "$PID" 2> /dev/null || break; sleep 0.5; done
-      kill -9 "$PID" 2> /dev/null || true
-    fi
-    # Stop the 8-hour timer too (killing its sleep ends it), so it can never kill an unrelated program.
-    if [ -f "$DIR/timer" ]; then pkill -P "$(cat "$DIR/timer")" 2> /dev/null || true; fi
+    stop_procs
     rm -rf "$DIR"; echo "stopped" ;;
   *) echo "usage: browser.sh start [--port N] | stop" >&2; exit 2 ;;
 esac

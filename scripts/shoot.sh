@@ -2,7 +2,8 @@
 # Take before/after screenshots. Each is a separate image; labels go in the PR text, never in the image.
 # Links mode:  shoot.sh --out DIR [--before-url URL] --after-url URL
 # Start mode:  shoot.sh --out DIR --repo DIR --base REF --head REF --start CMD --port N [--env-file FILE] [--timeout SECONDS]
-# Either mode: [--browser-url URL] connects to a browser opened by browser.sh instead of starting one.
+# Either mode: [--browser-url URL] connects to a browser opened by browser.sh instead of starting one
+#   (127.0.0.1, localhost or [::1] only).
 # DIR must hold spec.json.
 #
 # Browser. This machine's Node drives an installed Chrome/Chromium/Edge/Brave (PW_EXECUTABLE overrides).
@@ -12,7 +13,8 @@
 #   Nothing global is installed, no browser is downloaded. None found: FAILED naming what is missing.
 # Stopping. Stopping this script (TERM, INT, HUP) also stops the browser and the app server it started
 #   (a browser opened by browser.sh stays open).
-# Cleanup. Each start deletes /tmp/pr-shots.* folders older than 3 days (runs that crashed or were not removed).
+# Cleanup. Each start deletes this user's /tmp/pr-shots.* folders older than 3 days (crashed or not removed).
+# --out must be a scratch folder (mktemp -d): not /, not home, not inside a git repo.
 # Start mode. Copies the code at merge-base(BASE, HEAD) into DIR/app (working copy untouched), installs,
 #   starts, shoots "before"; then a fresh HEAD copy reusing node_modules (reinstalls only if a lockfile or
 #   package.json changed), shoots "after". Package manager: packageManager field (full version, e.g.
@@ -35,7 +37,10 @@ CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pr-screenshots"
 # Sandboxed agents may not allow writes to the home folder: then this cache and the package managers'
 # caches go to the temp folder.
 if ! { mkdir -p "$CACHE" && [ -w "$CACHE" ]; } 2> /dev/null; then
-  CACHE="${TMPDIR:-/tmp}/pr-screenshots-cache"
+  # Per user and private: code is loaded from here, so another user must never be able to plant it.
+  CACHE="${TMPDIR:-/tmp}"; CACHE="${CACHE%/}/pr-screenshots-cache-$(id -u)"
+  mkdir -m 700 -p "$CACHE"
+  [ -d "$CACHE" ] && [ ! -L "$CACHE" ] && [ -O "$CACHE" ] || { echo "$CACHE is not this user's own folder; remove it or set TMPDIR" >&2; exit 1; }
   export BUN_INSTALL_CACHE_DIR="$CACHE/bun" npm_config_cache="$CACHE/npm" YARN_CACHE_FOLDER="$CACHE/yarn" \
     npm_config_store_dir="$CACHE/pnpm-store" COREPACK_HOME="$CACHE/corepack"
 fi
@@ -57,13 +62,17 @@ done
 
 [ -n "$OUT" ] && [ -f "$OUT/spec.json" ] || { echo "need --out DIR containing spec.json" >&2; exit 2; }
 OUT="$(cd "$OUT" && pwd -P)"
+# OUT is wiped in part (app/, old images), so it must be a scratch folder: not /, not home, not in a git repo.
+case "$OUT" in /|"$(cd ~ && pwd -P)") echo "--out must be a scratch folder (mktemp -d), not $OUT" >&2; exit 2 ;; esac
+if git -C "$OUT" rev-parse --is-inside-work-tree > /dev/null 2>&1; then echo "--out must be outside any git repo (use mktemp -d)" >&2; exit 2; fi
 [ -z "$ENV_FILE" ] || ENV_FILE="$(cd "$(dirname "$ENV_FILE")" && pwd -P)/$(basename "$ENV_FILE")"
 if [ -n "$REPO" ]; then
   [ -n "$BASE" ] && [ -n "$HEAD" ] && [ -n "$START" ] && [ -n "$PORT" ] || { echo "start mode needs --base --head --start --port" >&2; exit 2; }
 else
   [ -n "$AFTER_URL" ] || { echo "links mode needs --after-url" >&2; exit 2; }
 fi
-find /tmp/ -maxdepth 1 -type d -name 'pr-shots.*' -mtime +3 ! -path "$OUT" -exec rm -rf {} + 2> /dev/null || true
+touch "$OUT"   # this run's folder is never "older than 3 days", even when /tmp is a link (macOS)
+find /tmp/ -maxdepth 1 -type d -name 'pr-shots.*' -user "$(id -u)" -mtime +3 ! -path "$OUT" -exec rm -rf {} + 2> /dev/null || true
 cp "$HERE/capture.cjs" "$HERE/run.sh" "$OUT/"
 rm -f "$OUT"/server.pid "$OUT"/summary.tsv "$OUT"/before-*.png "$OUT"/after-*.png "$OUT"/before-*.json "$OUT"/after-*.json
 : > "$OUT/run.log"
@@ -95,7 +104,7 @@ host_ok() {
     echo "fetching playwright-core@$PW_VERSION into $CACHE" >> "$OUT/run.log"
     mkdir -p "$CACHE/pw-core-$PW_VERSION"
     if command -v npm > /dev/null; then
-      npm install --prefix "$CACHE/pw-core-$PW_VERSION" --cache "$CACHE/npm" --no-audit --no-fund --no-save "playwright-core@$PW_VERSION" >> "$OUT/run.log" 2>&1 || true
+      npm install --prefix "$CACHE/pw-core-$PW_VERSION" --cache "$CACHE/npm" --no-audit --no-fund --no-save --ignore-scripts "playwright-core@$PW_VERSION" >> "$OUT/run.log" 2>&1 || true
     elif command -v bun > /dev/null; then
       (cd "$CACHE/pw-core-$PW_VERSION" && bun add "playwright-core@$PW_VERSION") >> "$OUT/run.log" 2>&1 || true
     fi
@@ -129,7 +138,8 @@ export OUT_DIR="$OUT"
 # the browser, run.sh and the app server it started are stopped too and the port is freed.
 CHILD=""
 stop_run() {
-  [ -f "$OUT/server.pid" ] && kill -TERM -- "-$(cat "$OUT/server.pid")" 2> /dev/null
+  local spid; spid="$(cat "$OUT/server.pid" 2> /dev/null || true)"
+  case "$spid" in ''|*[!0-9]*|0|1) ;; *) kill -TERM -- "-$spid" 2> /dev/null ;; esac
   [ -n "$CHILD" ] && kill -TERM -- "-$CHILD" 2> /dev/null && wait "$CHILD" 2> /dev/null
   CHILD=""
 }

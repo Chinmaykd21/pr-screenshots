@@ -49,6 +49,12 @@ async function launch(pw) {
   // A browser already open outside the agent's sandbox: connect to it, never start one.
   const url = process.env.PW_BROWSER_URL;
   if (url) {
+    // Only a browser on this machine: pages and screenshots must never go to a remote browser.
+    let u = null;
+    try { u = new URL(url); } catch {}
+    if (!u || !/^(https?|wss?):$/.test(u.protocol) || u.username || u.password || !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) {
+      throw new Error(`--browser-url must be on this machine (http://127.0.0.1:PORT, localhost or [::1]), not ${url}`);
+    }
     try { return { browser: await chromium.connectOverCDP(url), name: `open browser at ${url}` }; } catch (e) {
       throw new Error(`could not connect to the browser at ${url} (start it with browser.sh start): ${String(e.message || e).split('\n')[0]}`);
     }
@@ -122,6 +128,10 @@ function validateSpec(spec) {
     if (typeof shot.name !== 'string' || !/^[A-Za-z0-9-]+$/.test(shot.name)) throw new Error(`bad shot name: ${shot.name}`);
     if (!Array.isArray(shot.viewport) || shot.viewport.length !== 2 || shot.viewport.some(n => typeof n !== 'number' || !Number.isFinite(n) || n <= 0)) {
       throw new Error(`shot ${shot.name} needs "viewport": [positive width, positive height]`);
+    }
+    // A path stays on the page's own site: no other host, no file:// (an image could leak local files).
+    if (shot.path !== undefined && (typeof shot.path !== 'string' || !/^\/(?![/\\])/.test(shot.path))) {
+      throw new Error(`shot ${shot.name}: "path" must start with a single "/"`);
     }
   }
 }

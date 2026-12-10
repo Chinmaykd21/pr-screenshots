@@ -26,7 +26,7 @@ Scripts are in `scripts/` next to this file; set `SKILL_DIR` to this folder. Eac
 bash "$SKILL_DIR"/scripts/browser.sh start
 ```
 
-It opens a separate, headless, empty-profile browser on 127.0.0.1 and prints `BROWSER_URL` and (macOS) `SCREEN`, the desktop size to use. Add `--browser-url URL` to every `shoot.sh` call. When finished, ask the person to run `browser.sh stop` (it also stops itself after 8 hours). Never start a browser yourself to get around the block (no direct `capture.cjs`, no `PW_EXECUTABLE` loop): each try crashes a browser on the person's screen. If the person declines, stop and report.
+It opens a separate, headless, empty-profile browser on 127.0.0.1 (profile in a private per-user temp folder) and prints `BROWSER_URL` and (macOS) `SCREEN`, the desktop size to use. Add `--browser-url URL` to every `shoot.sh` call (only 127.0.0.1, localhost or [::1] are accepted). When finished, ask the person to run `browser.sh stop` (it also stops itself after 8 hours). Never start a browser yourself to get around the block (no direct `capture.cjs`, no `PW_EXECUTABLE` loop): each try crashes a browser on the person's screen. If the person declines, stop and report.
 
 ## Inputs
 
@@ -46,7 +46,7 @@ It opens a separate, headless, empty-profile browser on 127.0.0.1 and prints `BR
 ] }
 ```
 
-`name` unique, letters/digits/dashes. `viewport` required, one shot per page per size; add another shot on the same page and size only when a second changed area needs a different scroll position. `area` only decides scroll position: the shot opens at the top and scrolls only if the area starts below the first screen. Optional: `waitForText` (after shot waits up to 60s for it; use in links mode so a stale preview can't pass), `hide` (selectors, only for something covering the area such as a cookie banner), `fullPage: true` (whole page, for a full-page mockup), `scale` (device pixel ratio, default 1). Dev-tool overlays are always hidden and lazy images are always loaded (failed ones are listed as `brokenImages` in the shot's `.json`). A page that answers 404/500 gives no image; the reason names the status.
+`name` unique, letters/digits/dashes. `path` starts with a single `/` (same site only). `$OUT` must be a scratch folder outside any git repo. `viewport` required, one shot per page per size; add another shot on the same page and size only when a second changed area needs a different scroll position. `area` only decides scroll position: the shot opens at the top and scrolls only if the area starts below the first screen. Optional: `waitForText` (after shot waits up to 60s for it; use in links mode so a stale preview can't pass), `hide` (selectors, only for something covering the area such as a cookie banner), `fullPage: true` (whole page, for a full-page mockup), `scale` (device pixel ratio, default 1). Dev-tool overlays are always hidden and lazy images are always loaded (failed ones are listed as `brokenImages` in the shot's `.json`). A page that answers 404/500 gives no image; the reason names the status.
 
 **2. Shoot.** Pick a mode:
 
@@ -71,7 +71,7 @@ Read the output lines (format in the `shoot.sh` header). `BEFORE-MISSING` with "
 bash "$SKILL_DIR"/scripts/upload.sh --repo O/R --pr N $OUT/before-*.png $OUT/after-*.png
 ```
 
-Upload only images that worked. Use the printed round and URLs. Read the PR template if present (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/*.md`, `docs/pull_request_template.md` or `pull_request_template.md`, case-insensitive) and the current body. If either has a screenshots heading, pass that exact heading with `--heading` (current one: `set-section.sh ... --show | head -1`); else the section is appended as `## Screenshots`.
+Upload only images that worked. Use the printed round and URLs. Read the PR template if present (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/*.md`, `docs/pull_request_template.md` or `pull_request_template.md`, case-insensitive) and the current body. If either has a screenshots heading, pass that exact heading with `--heading` (it must contain "Screenshot"; other sections are never touched) (current one: `set-section.sh ... --show | head -1`); else the section is appended as `## Screenshots`.
 
 Section format: one table per screen size, before and after side by side, one row per page. The size that shows the change best stays open; other sizes go in collapsed `<details>` blocks, noting "(unchanged)" when nothing changed there. Two shots on one page get one row each, named by area. The sizes below are placeholders only; use the sizes from Inputs.
 

@@ -40,7 +40,8 @@ install_deps() {
   esac
 }
 
-FIRST_PATH="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).shots[0].path || "/"' "$OUT_DIR/spec.json")"
+# Same rule as capture.cjs: a path starting with one "/" stays on localhost; anything else checks "/".
+FIRST_PATH="$(node -p 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).shots[0].path; typeof p === "string" && /^\/(?![\/\\])/.test(p) ? p : "/"' "$OUT_DIR/spec.json")"
 status_for() { curl -s -o /dev/null -m 10 -w '%{http_code}' "http://localhost:$1$FIRST_PATH" || true; }
 status() { status_for "$APP_PORT"; }
 port_busy() { [ "$(status)" != 000 ]; }

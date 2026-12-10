@@ -96,6 +96,7 @@ awk -v sec="$FILE" -v target="$HEADING" -f <(printf '%s\n' "$AWK_LIB" '
     if (k = fence_kind($0)) { fence = k; top = 0; next }
     level = heading_level($0)
     if (level && level <= target_level) { emit(); skipping = 0; print ""; print; next }
+    if (top && $0 ~ /^[[:space:]]*<!--[[:space:]]*pr-screenshots round [0-9]+[[:space:]]*-->[[:space:]]*$/) next   # the new section has its own
     if (top && comment_line($0)) { collect_comment($0); next }
     if ($0 ~ /^[[:space:]]*$/ && comment_n == 0) next
     top = 0

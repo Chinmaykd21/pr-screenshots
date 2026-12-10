@@ -112,9 +112,9 @@ start_app() {
     case "$code" in
       000|502|503|504)
         if [ "$code" = 000 ] && real_port="$(readiness_port "$OUT_DIR/server-$1.log")" && [ "$real_port" != "$REQUESTED_PORT" ] && [ "$PORTS_SNAPSHOT_OK" = 1 ] && ! printf '%s\n' "$PORTS_BEFORE" | grep -qx "$real_port" && [ "$(status_for "$real_port")" != 000 ]; then
-          APP_PORT="$real_port"
-          echo "the app ran on port $APP_PORT, not $REQUESTED_PORT; used $APP_PORT"
-          return 0
+          # Never follow it: a port nobody asked for may be another program's. Stop with a clear reason.
+          echo "the app started on port $real_port, not $REQUESTED_PORT: make the start command use \$PORT, or pass --port $real_port"
+          return 1
         fi
         ;;
       *) return 0 ;;

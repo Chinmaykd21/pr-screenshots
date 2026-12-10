@@ -21,8 +21,8 @@
 #   starts, shoots "before"; then a fresh HEAD copy reusing node_modules (reinstalls only if a lockfile or
 #   package.json changed), shoots "after". Package manager: packageManager field (full version, e.g.
 #   pnpm@9.0.0), else the lockfile; installed at the repo root so workspaces work. PORT is exported; put
-#   $PORT in --start (single quotes) if the tool needs a flag. Stops if --port already answers; follows the
-#   app to another port only if its own log names exactly one that was not listening before (NOTE line).
+#   $PORT in --start (single quotes) if the tool needs a flag. --port must be 1024-65535. Stops if --port
+#   already answers, and stops (FAILED, naming the port) if the app's log says it started on another port.
 #   No untracked .env reaches the app unless --env-file. --timeout (default 600s) waits for the app.
 #   The install and the app run the PR's code as this user, without secret variables: tokens, keys, passwords,
 #   registry auth for npm, pnpm, yarn, bun and corepack, URLs with a password, SSH/GPG agent sockets
@@ -34,8 +34,8 @@
 #   name<TAB>after.png<TAB>before.png                   both worked
 #   name<TAB>after.png<TAB>BEFORE-MISSING<TAB>reason    after only
 #   name<TAB>FAILED<TAB>reason                          no after image (reason also in DIR/after-<name>.json)
-#   NOTE<TAB>the app ran on port N, not M; used N
-# or one "FAILED<TAB>reason" line when nothing could run (also the last line of DIR/run.log). Exit 0 if at least one image was made.
+# or one "FAILED<TAB>reason" line when nothing could run (also the last line of DIR/run.log; argument errors
+# such as a bad --out or --port give a FAILED line too, exit 2). Exit 0 if at least one image was made.
 set -euo pipefail
 
 PW_VERSION="1.59.1"
@@ -67,16 +67,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ -n "$OUT" ] && [ -f "$OUT/spec.json" ] || { echo "need --out DIR containing spec.json" >&2; exit 2; }
-OUT="$(cd "$OUT" && pwd -P)"
+bad_arg() { printf 'FAILED\t%s\n' "$1"; exit 2; }
 # OUT is wiped in part (app/, old images), so it must be a scratch folder: not /, not home, not in a git repo.
-case "$OUT" in /|"$(cd ~ && pwd -P)") echo "--out must be a scratch folder (mktemp -d), not $OUT" >&2; exit 2 ;; esac
-if git -C "$OUT" rev-parse --is-inside-work-tree > /dev/null 2>&1; then echo "--out must be outside any git repo (use mktemp -d)" >&2; exit 2; fi
+# Checked before anything else, so the reason is always the real one.
+[ -n "$OUT" ] && [ -d "$OUT" ] || bad_arg "--out must be an existing scratch folder (mktemp -d) holding spec.json"
+OUT="$(cd "$OUT" && pwd -P)"
+case "$OUT" in /|"$(cd ~ && pwd -P)") bad_arg "--out must be a scratch folder (mktemp -d), not $OUT" ;; esac
+if git -C "$OUT" rev-parse --is-inside-work-tree > /dev/null 2>&1; then bad_arg "--out must be outside any git repo (use mktemp -d), not $OUT"; fi
+[ -f "$OUT/spec.json" ] || bad_arg "no spec.json in --out folder $OUT"
 [ -z "$ENV_FILE" ] || ENV_FILE="$(cd "$(dirname "$ENV_FILE")" && pwd -P)/$(basename "$ENV_FILE")"
 if [ -n "$REPO" ]; then
-  [ -n "$BASE" ] && [ -n "$HEAD" ] && [ -n "$START" ] && [ -n "$PORT" ] || { echo "start mode needs --base --head --start --port" >&2; exit 2; }
+  [ -n "$BASE" ] && [ -n "$HEAD" ] && [ -n "$START" ] && [ -n "$PORT" ] || bad_arg "start mode needs --base --head --start --port"
+  case "$PORT" in *[!0-9]*|0*|??????*) bad_arg "--port must be a number from 1024 to 65535, not $PORT" ;; esac
+  [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || bad_arg "--port must be a number from 1024 to 65535, not $PORT"
 else
-  [ -n "$AFTER_URL" ] || { echo "links mode needs --after-url" >&2; exit 2; }
+  [ -n "$AFTER_URL" ] || bad_arg "links mode needs --after-url"
   for u in "$BEFORE_URL" "$AFTER_URL"; do
     case "$u" in ''|http://?*|https://?*) ;; *) printf 'FAILED\tlinks mode takes only http:// or https:// URLs, not %s\n' "$u"; exit 1 ;; esac
   done
@@ -178,7 +183,6 @@ trap - INT TERM HUP
 set -e
 
 if [ -s "$OUT/summary.tsv" ]; then
-  grep -E '^the app ran on port [0-9]+, not [0-9]+; used [0-9]+$' "$OUT/run.log" | sort -u | sed 's/^/NOTE\t/' || true
   cat "$OUT/summary.tsv"
   grep -q '\.png' "$OUT/summary.tsv" || exit 1
 else

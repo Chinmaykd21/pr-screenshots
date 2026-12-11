@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Upload PNGs to this PR's secret gist (created on first use; never a public one) and print pinned raw URLs.
+# Upload PNGs to this PR's secret gist (created if missing) and print "round<TAB>N", then "file<TAB>url" (pinned raw) per image.
 # Usage: upload.sh --repo OWNER/NAME --pr N file.png [file.png ...]
-# Prints "round<TAB>N", then "file<TAB>url" per image.
 set -euo pipefail
 
 REPO="" PR=""

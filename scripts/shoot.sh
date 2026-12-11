@@ -1,52 +1,23 @@
 #!/usr/bin/env bash
-# Take before/after screenshots. Each is a separate image; labels go in the PR text, never in the image.
-# Links mode:  shoot.sh --out DIR [--before-url URL] --after-url URL   (http:// or https:// URLs only)
+# Before/after screenshots, one image each (labels go in the PR text, never the image).
+# Links mode:  shoot.sh --out DIR [--before-url URL] --after-url URL   (http(s) only)
 # Start mode:  shoot.sh --out DIR --repo DIR --base REF --head REF --start CMD --port N [--env-file FILE] [--timeout SECONDS]
-# Either mode: [--browser-url URL] connects to a browser opened by browser.sh instead of starting one
-#   (127.0.0.1, localhost or [::1] only).
-# DIR must hold spec.json.
-#
-# Browser. This machine's Node drives an installed Chrome/Chromium/Edge/Brave (PW_EXECUTABLE overrides).
-#   Inside an agent sandbox that cannot start a browser (Codex's, or any where macOS refuses the screen
-#   query), it stops before starting one: FAILED names browser.sh, to run outside the sandbox, and --browser-url.
-#   Playwright comes from --repo's node_modules (start mode only), else playwright-core is fetched once into
-#   ~/.cache/pr-screenshots. Links mode never loads code from the current folder. The browser driver
-#   (capture.cjs) runs without secret variables, like the app.
-#   Nothing global is installed, no browser is downloaded. None found: FAILED naming what is missing.
-# Stopping. Stopping this script (TERM, INT, HUP) also stops the browser and the app server it started
-#   (a browser opened by browser.sh stays open).
-# Cleanup. Each start deletes this user's ${TMPDIR:-/tmp}/pr-shots.* folders older than 3 days (crashed or not removed).
-# --out must be a scratch folder (mktemp -d): not /, not home, not inside a git repo, and holding only
-#   spec.json the first time. The run marks it as its own (.pr-screenshots-out); a marked folder can be reused:
-#   its old images, notes and app copies (app/, app-after/) are replaced. Any other non-empty folder is refused.
-# Start mode. Copies the code at merge-base(BASE, HEAD) into DIR/app (working copy untouched), installs,
-#   starts, shoots "before"; then a fresh HEAD copy reusing node_modules (reinstalls only if a lockfile or
-#   package.json changed), shoots "after". Package manager: packageManager field (full version, e.g.
-#   pnpm@9.0.0), else the lockfile; installed at the repo root so workspaces work. PORT is exported; put
-#   $PORT in --start (single quotes) if the tool needs a flag. --port must be 1024-65535. Stops if --port
-#   already answers, and stops (FAILED, naming the port) if the app's log says it started on another port.
-#   No untracked .env reaches the app unless --env-file. --timeout (default 600s) waits for the app.
-#   The install and the app run the PR's code as this user, without secret variables: tokens, keys, passwords,
-#   registry auth for npm, pnpm, yarn, bun and corepack, URLs with a password, SSH/GPG agent sockets
-#   (full list and what is kept: run.sh header). Variables in --env-file still reach the app: that is the
-#   one way to pass a token on purpose (e.g. NPM_TOKEN for a private registry; it does not reach the install).
-#   Files such as ~/.npmrc are not hidden: the PR's code can read whatever this user can.
-#   Logs: DIR/run.log, DIR/install-*.log, DIR/server-*.log.
-# Output: "RUNNER<TAB>host (browser)", then per shot:
-#   name<TAB>after.png<TAB>before.png                   both worked
-#   name<TAB>after.png<TAB>BEFORE-MISSING<TAB>reason    after only
-#   name<TAB>FAILED<TAB>reason                          no after image (reason also in DIR/after-<name>.json)
-# or one "FAILED<TAB>reason" line when nothing could run (also the last line of DIR/run.log; argument errors
-# such as a bad --out or --port give a FAILED line too, exit 2). Exit 0 if at least one image was made.
+# Either:      [--browser-url URL] use a browser from browser.sh (127.0.0.1, localhost or [::1] only)
+# --out: a fresh mktemp -d holding only spec.json (not /, home or in a git repo); marked as ours, reruns replace its images and app copies.
+# Browser: installed Chrome/Chromium/Edge/Brave (PW_EXECUTABLE overrides); Playwright from --repo, else playwright-core in the skill cache.
+# Start mode: shoots merge-base(BASE, HEAD), then a fresh HEAD copy (reinstalls only if package.json/lockfile changed). PORT is exported
+#   (put '$PORT' in --start). Install, app and capture.cjs run without secret variables (run.sh header); --env-file vars reach the app only.
+# Output: "RUNNER<TAB>host (browser)", then per shot one of
+#   name<TAB>after.png<TAB>before.png | name<TAB>after.png<TAB>BEFORE-MISSING<TAB>reason | name<TAB>FAILED<TAB>reason (also DIR/after-<name>.json)
+# or one "FAILED<TAB>reason" line (also last in DIR/run.log; argument errors exit 2). Exit 0 if any image was made.
 set -euo pipefail
 
 PW_VERSION="1.59.1"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pr-screenshots"
-# Sandboxed agents may not allow writes to the home folder: then this cache and the package managers'
-# caches go to the temp folder.
+# Home not writable (sandbox): this and the package managers' caches go to the temp folder.
 if ! { mkdir -p "$CACHE" && [ -w "$CACHE" ]; } 2> /dev/null; then
-  # Per user and private: code is loaded from here, so another user must never be able to plant it.
+  # Private per user: code loads from here.
   CACHE="${TMPDIR:-/tmp}"; CACHE="${CACHE%/}/pr-screenshots-cache-$(id -u)"
   mkdir -m 700 -p "$CACHE"
   [ -d "$CACHE" ] && [ ! -L "$CACHE" ] && [ -O "$CACHE" ] || { echo "$CACHE is not this user's own folder; remove it or set TMPDIR" >&2; exit 1; }
@@ -70,14 +41,12 @@ while [ $# -gt 0 ]; do
 done
 
 bad_arg() { printf 'FAILED\t%s\n' "$1"; exit 2; }
-# OUT is wiped in part (app/, app-after/, old images), so it must be a scratch folder: not /, not home, not in a git repo.
-# Checked before anything else, so the reason is always the real one.
+# OUT is partly wiped, so it must be scratch; checked first so the reason is the real one.
 [ -n "$OUT" ] && [ -d "$OUT" ] || bad_arg "--out must be an existing scratch folder (mktemp -d) holding spec.json"
 OUT="$(cd "$OUT" && pwd -P)"
 case "$OUT" in /|"$(cd ~ && pwd -P)") bad_arg "--out must be a scratch folder (mktemp -d), not $OUT" ;; esac
 if git -C "$OUT" rev-parse --is-inside-work-tree > /dev/null 2>&1; then bad_arg "--out must be outside any git repo (use mktemp -d), not $OUT"; fi
 [ -f "$OUT/spec.json" ] || bad_arg "no spec.json in --out folder $OUT"
-# Old images and app copies in OUT are deleted below, so only a folder this skill made its own is reused.
 MARK="$OUT/.pr-screenshots-out"
 if [ ! -f "$MARK" ]; then
   [ -z "$(ls -A "$OUT" | grep -vx 'spec.json')" ] || bad_arg "--out must be a new empty folder (mktemp -d) holding only spec.json; $OUT has other files"
@@ -100,18 +69,16 @@ else
   done
 fi
 TMP="${TMPDIR:-/tmp}"; TMP="${TMP%/}"
-touch "$OUT"   # this run's folder is never "older than 3 days", even when the temp folder is a link (macOS)
+touch "$OUT"   # spare this run's folder from cleanup (TMPDIR may be a link on macOS)
 find "$TMP/" -maxdepth 1 -type d -name 'pr-shots.*' -user "$(id -u)" -mtime +3 ! -path "$OUT" -exec rm -rf {} + 2> /dev/null || true
 cp "$HERE/capture.cjs" "$HERE/run.sh" "$OUT/"
 rm -f "$OUT"/server.pid "$OUT"/summary.tsv "$OUT"/before-*.png "$OUT"/after-*.png "$OUT"/before-*.json "$OUT"/after-*.json
 : > "$OUT/run.log"
-clean() { bash "$OUT/run.sh" --without-secrets "$@"; }   # no tokens or keys for the browser driver
+clean() { bash "$OUT/run.sh" --without-secrets "$@"; }
 fail() { printf 'FAILED\t%s\n' "$1" | tee -a "$OUT/run.log"; exit 1; }
 
-# --- Browser on this machine (Node + an installed Chrome-family browser) ------------------------
 WHY_NOT_HOST="" BROWSER=""
-# An agent sandbox that cannot start a browser makes it abort on start (macOS shows "quit unexpectedly").
-# Codex marks its sandbox; any other is caught because macOS refuses it the screen size, which a browser needs.
+# Sandboxed browsers abort on start. Codex sets CODEX_SANDBOX; others: macOS refuses them the screen size.
 sandboxed() {
   [ "${CODEX_SANDBOX:-}" = seatbelt ] && return 0
   [ "$(uname)" = Darwin ] || return 1
@@ -125,14 +92,11 @@ host_ok() {
     return 1
   fi
   command -v node > /dev/null || { WHY_NOT_HOST="Node.js is not installed"; return 1; }
-  # Only trusted folders: the repo being shot (start mode runs its code anyway) and this skill's cache.
-  # Never the current folder: in links mode it may be any folder, even a shared one like /tmp.
+  # Trusted dirs only (repo, skill cache); never cwd, which may be shared like /tmp.
   export PW_SEARCH="${REPO:+$REPO:}$CACHE/pw-core-$PW_VERSION"
   local probe code=0
   probe="$(clean node "$OUT/capture.cjs" --probe 2>&1)" || code=$?
   if [ "$code" = 3 ]; then
-    # No Playwright library in the project: put playwright-core (a few MB, no browser) in this skill's
-    # own cache folder. Nothing is installed globally and the project is not touched.
     echo "fetching playwright-core@$PW_VERSION into $CACHE" >> "$OUT/run.log"
     mkdir -p "$CACHE/pw-core-$PW_VERSION"
     if command -v npm > /dev/null; then
@@ -157,7 +121,6 @@ host_ok() {
 host_ok || fail "cannot run on this machine: $WHY_NOT_HOST"
 printf 'RUNNER\thost (%s)\n' "$BROWSER"
 
-# --- Run ------------------------------------------------------------------------------------------
 set +e
 if [ -n "$REPO" ]; then
   FORK="$(git -C "$REPO" merge-base "$BASE" "$HEAD")" || fail "$BASE and $HEAD have no common history (no merge base)"
@@ -166,8 +129,7 @@ if [ -n "$REPO" ]; then
 fi
 
 export OUT_DIR="$OUT"
-# The run gets its own process group, so if this script is stopped (by the agent, a timeout or Ctrl-C),
-# the browser, run.sh and the app server it started are stopped too and the port is freed.
+# Own process group: stopping this script stops browser, run.sh and app, freeing the port.
 CHILD=""
 stop_run() {
   local spid; spid="$(cat "$OUT/server.pid" 2> /dev/null || true)"

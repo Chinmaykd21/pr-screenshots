@@ -1,29 +1,19 @@
 #!/usr/bin/env bash
-# Start mode. Called by shoot.sh; not meant to be run by hand.
-#   run.sh --detect DIR   print the package manager of DIR: bun, pnpm, yarn, yarn-berry, npm or none
-#   run.sh --without-secrets CMD...   run CMD without the variables below (used by shoot.sh)
-#   run.sh                install, start, shoot "before"; start a fresh HEAD copy, shoot "after"
-# Env: OUT_DIR (spec.json, change.patch, capture.cjs), APP_DIR (code at the fork point),
-#      HEAD_ARCHIVE (tar of the pinned HEAD), START_CMD, APP_PORT, START_TIMEOUT (seconds), ENV_FILE (optional).
-# Secrets: the install, the app and the browser driver run without secret variables (secret_vars), matched
-#   by name, case-insensitive: *TOKEN, *TOKEN_*, *TOKENS*, *SECRET*, *PASSWORD*, *PASSWD*, *PASSPHRASE*,
-#   *CREDENTIAL*, *API_KEY*/*APIKEY*, *ACCESS_KEY*, *PRIVATE_KEY*, a KEY/KEYS or PASS word (STRIPE_KEY,
-#   DB_PASS), an AUTH word (npm_config__auth, *_authToken, YARN_NPM_AUTH_TOKEN/_IDENT, BUN_AUTH_TOKEN,
-#   npm_config_//host/:_authToken, SSH_AUTH_SOCK), *_PAT, AWS_*, COREPACK_NPM_*, npm_config_username/email,
-#   SSH_AGENT_PID, GPG_AGENT_INFO, GIT/SSH/SUDO_ASKPASS, VSCODE_GIT_IPC_HANDLE/ASKPASS_*, KRB5CCNAME;
-#   and any variable whose value is a URL with a password (postgres://u:pw@..., https://u:pw@registry).
-#   Not matched on purpose: PATH, HOME, USER, SHELL, TMPDIR, LANG, TERM, CI, NODE_ENV, PORT, npm_config_registry
-#   and other npm_config_* settings, GIT_AUTHOR_* (AUTHOR is not AUTH), XAUTHORITY, TOKENIZERS_*, *_OAUTH flags.
-#   Only the variables in ENV_FILE are set again, for the app (the one way to pass a token on purpose).
-#   Files are not hidden: the PR's code runs as this user and can read ~/.npmrc, ~/.yarnrc.yml, ~/.netrc,
-#   ~/.docker/config.json, gh's login and anything else this user can (see README "What it runs").
+# Start mode, called by shoot.sh.
+#   run.sh --detect DIR              print package manager: bun, pnpm, yarn, yarn-berry, npm or none
+#   run.sh --without-secrets CMD...  run CMD without secret variables
+#   run.sh                           install, start, shoot "before"; fresh HEAD copy, shoot "after"
+# Env: OUT_DIR, APP_DIR (fork-point code), HEAD_ARCHIVE (HEAD tar), START_CMD, APP_PORT, START_TIMEOUT (s), ENV_FILE (optional).
+# Secrets stripped from install, app and browser driver: names matching SECRET_NAMES (case-insensitive; e.g. STRIPE_KEY,
+#   DB_PASS, *_authToken, SSH_AUTH_SOCK), and any value that is a URL with a password. Kept on purpose: PATH, HOME, USER,
+#   SHELL, TMPDIR, LANG, TERM, CI, NODE_ENV, PORT, npm_config_* (incl. registry), GIT_AUTHOR_*, XAUTHORITY, TOKENIZERS_*, *_OAUTH.
+#   Only ENV_FILE vars come back, for the app. Files (~/.npmrc, ~/.netrc, gh login) stay readable.
 set -euo pipefail
-SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # run.sh changes folder before it calls itself
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # it cd's before calling itself
 
 detect_pm() {
   local d="$1" pm="" major=""
   [ -f "$d/package.json" ] || { echo none; return; }
-  # "packageManager": "bun@1.2.3" wins; otherwise the lockfile decides.
   read -r pm major < <(sed -nE 's/.*"packageManager"[[:space:]]*:[[:space:]]*"([a-z]+)@([0-9]+).*/\1 \2/p' "$d/package.json" | head -1; echo)
   if [ -z "$pm" ]; then
     if [ -f "$d/bun.lock" ] || [ -f "$d/bun.lockb" ]; then pm=bun
@@ -35,7 +25,6 @@ detect_pm() {
   echo "$pm"
 }
 
-# Names of exported variables that hold credentials or reach an agent (ssh, gpg, git askpass). See the header.
 SECRET_NAMES='TOKEN($|_|S($|_))|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|(^|_)KEYS?($|_)|(^|_)PASS($|_)|(^|_)AUTH($|_|TOKEN|IDENT)|(^|_)PAT$|^AWS_|^COREPACK_NPM_|^npm_config_(username|email)$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^(GIT|SSH|SUDO)_ASKPASS$|^VSCODE_GIT_(IPC_HANDLE|ASKPASS_)|^KRB5CCNAME$'
 URL_WITH_PASSWORD='[A-Za-z][A-Za-z0-9+.-]*://[^/@[:space:]]+:[^/@[:space:]]*@'
 secret_vars() {
@@ -46,7 +35,7 @@ secret_vars() {
   done
   return 0
 }
-# Runs a command without them. env -u also removes names bash cannot unset (npm_config_//host/:_authToken).
+# env -u also drops names bash can't unset (npm_config_//host/:_authToken).
 without_secrets() {
   local v a=()
   while IFS= read -r v; do a+=(-u "$v"); done < <(secret_vars)
@@ -60,7 +49,6 @@ if [ "${1:-}" = --detect ]; then
 fi
 
 
-# pnpm and yarn come from corepack when they are not installed themselves.
 tool() { if command -v "$1" > /dev/null; then echo "$1"; else echo "corepack $1"; fi; }
 
 install_deps() {
@@ -75,11 +63,9 @@ install_deps() {
 }
 if [ "${1:-}" = --install ]; then install_deps; exit; fi
 
-# Same rule as capture.cjs: a path starting with one "/" stays on localhost; anything else checks "/".
 FIRST_PATH="$(node -p 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).shots[0].path; typeof p === "string" && /^\/(?![\/\\])/.test(p) ? p : "/"' "$OUT_DIR/spec.json")"
 status_for() { curl -s -o /dev/null -m 10 -w '%{http_code}' "http://localhost:$1$FIRST_PATH" || true; }
 status() { status_for "$APP_PORT"; }
-# Busy if anything listens on the port (even a program that never answers HTTP), or it answers.
 port_busy() {
   if command -v lsof > /dev/null && [ -n "$(lsof -nP -iTCP:"$APP_PORT" -sTCP:LISTEN -t 2> /dev/null)" ]; then return 0; fi
   [ "$(status)" != 000 ]
@@ -92,7 +78,6 @@ listening_ports() {
   fi
 }
 last_log_line() { grep -v '^[[:space:]]*$' "$1" | tail -1 | cut -c1-300 || true; }
-# The line that says why the app stopped: the first error line, else the last line.
 error_line() {
   local l; l="$(grep -m1 -E 'EADDRINUSE|EACCES|[A-Za-z]*Error: |ERR!|error:' "$1" | cut -c1-300 || true)"
   [ -n "$l" ] && echo "$l" || last_log_line "$1"
@@ -107,21 +92,21 @@ readiness_port() {
 SERVER_PID="" REQUESTED_PORT="$APP_PORT" PORTS_BEFORE="" PORTS_SNAPSHOT_OK=0
 start_app() {
   APP_PORT="$REQUESTED_PORT"
-  set -m   # the app gets its own process group, so stopping it stops everything it started
-  # ENV_FILE is loaded after the secrets are removed, so its variables reach the app.
+  set -m   # own process group: stopping it stops all it spawned
+  # ENV_FILE loads after secrets are stripped, so it reaches the app.
   without_secrets bash -c 'if [ -n "${ENV_FILE:-}" ]; then set -a; . "$ENV_FILE"; set +a; fi; PORT="$1" exec bash -c "$START_CMD"' app "$APP_PORT" \
     < /dev/null > "$OUT_DIR/server-$1.log" 2>&1 &
   SERVER_PID=$!
   set +m
-  echo "$SERVER_PID" > "$OUT_DIR/server.pid"   # lets shoot.sh stop the app if it is itself stopped
+  echo "$SERVER_PID" > "$OUT_DIR/server.pid"   # lets shoot.sh stop the app
   local deadline=$(( SECONDS + START_TIMEOUT )) code real_port
   while [ "$SECONDS" -lt "$deadline" ]; do
     code="$(status)"
-    # 502/503/504 are what dev servers answer while they are still building.
+    # 502/503/504: dev server still building.
     case "$code" in
       000|502|503|504)
         if [ "$code" = 000 ] && real_port="$(readiness_port "$OUT_DIR/server-$1.log")" && [ "$real_port" != "$REQUESTED_PORT" ] && [ "$PORTS_SNAPSHOT_OK" = 1 ] && ! printf '%s\n' "$PORTS_BEFORE" | grep -qx "$real_port" && [ "$(status_for "$real_port")" != 000 ]; then
-          # Never follow it: a port nobody asked for may be another program's. Stop with a clear reason.
+          # Never follow it: an unasked port may be another program's.
           echo "the app started on port $real_port, not $REQUESTED_PORT: make the start command use \$PORT, or pass --port $real_port"
           return 1
         fi
@@ -169,7 +154,7 @@ start_app before
 stop_app
 
 AFTER_APP_DIR="$OUT_DIR/app-after"
-rm -rf "$AFTER_APP_DIR"   # a fresh HEAD copy: no files from an earlier run
+rm -rf "$AFTER_APP_DIR"
 mkdir -p "$AFTER_APP_DIR"
 tar -xf "$HEAD_ARCHIVE" -C "$AFTER_APP_DIR"
 while IFS= read -r deps; do

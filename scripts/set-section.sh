@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Replace a screenshots section of a PR description with a file's contents
-# (or append it if the description has none). The rest of the description is kept.
+# Replace (or append) the screenshots section of a PR description with a file; the rest is kept.
 # Usage: set-section.sh --repo OWNER/NAME --pr N --file section.md [--heading "## Screenshots"] [--dry-run]
 #        set-section.sh --repo OWNER/NAME --pr N --show [--heading "## Screenshots"]
 set -euo pipefail
@@ -18,7 +17,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$REPO" ] && [ -n "$PR" ] && { [ -n "$SHOW" ] || [ -f "$FILE" ]; } || { echo "usage: set-section.sh --repo OWNER/NAME --pr N --file section.md" >&2; exit 2; }
-# Only a screenshots section is ever replaced, never another part of the description.
+# Never replace a non-screenshots section.
 printf '%s\n' "$HEADING" | grep -qiE '^[[:space:]]{0,3}#+[[:space:]]+.*screenshot' || { echo "--heading must be a heading containing 'Screenshot'" >&2; exit 2; }
 [ -n "$SHOW" ] || head -1 "$FILE" | grep -qiE '^[[:space:]]{0,3}#+[[:space:]]+Screenshot' || { echo "section file must start with a heading whose text starts with 'Screenshot'" >&2; exit 2; }
 

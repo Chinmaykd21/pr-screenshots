@@ -100,7 +100,8 @@ const LOAD_TIMEOUT = 30000;
 const settle = page => page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
-const siteOf = u => `${LOOPBACK.has(u.hostname) ? 'loopback' : u.hostname}:${u.port}`;
+const isLoopbackHost = hostname => LOOPBACK.has(hostname);
+const siteOf = u => `${isLoopbackHost(u.hostname) ? 'loopback' : u.hostname}:${u.port}`;
 function checkSameSite(page, requested) {
   let now = null;
   try { now = new URL(page.url()); } catch {}
@@ -178,7 +179,7 @@ async function main() {
   const spec = JSON.parse(fs.readFileSync(`${OUT}/spec.json`, 'utf8'));
   validateSpec(spec);
   const { browser } = await launch(pw);
-  const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(baseUrl);
+  const local = isLoopbackHost(base.hostname);
 
   // Warm-up: dev servers build (and may reload) a page on first visit. A timeout is not retried.
   const timedOut = new Map();

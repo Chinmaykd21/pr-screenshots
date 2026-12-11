@@ -2,6 +2,8 @@
 
 A user-invoked agent skill that adds before/after UI screenshots to an open pull request. It shoots real browser screens, uploads them to a secret gist, and writes one tool-owned screenshots block into the PR description. It confirms before start mode executes PR code and before writing to GitHub. Works in [Claude Code](https://claude.com/claude-code), Codex and other agents that read `SKILL.md`.
 
+> **Privacy and storage:** Screenshots are uploaded to an unlisted GitHub Gist and linked from the PR. Unlisted does not mean private—anyone with the link can view them without signing in. Do not capture secrets, personal data, customer data, or private application content. Gists may outlive the PR unless deleted separately.
+
 ## Install
 
 Claude Code:

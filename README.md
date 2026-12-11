@@ -1,6 +1,6 @@
 # pr-screenshots
 
-An agent skill that adds before/after UI screenshots to an open pull request. It shoots real browser screens, uploads them to a secret gist, and writes a `## Screenshots` section into the PR description. It asks before writing anything to GitHub. Works in [Claude Code](https://claude.com/claude-code), Codex and other agents that read `SKILL.md`.
+A user-invoked agent skill that adds before/after UI screenshots to an open pull request. It shoots real browser screens, uploads them to a secret gist, and writes one tool-owned screenshots block into the PR description. It confirms before start mode executes PR code and before writing to GitHub. Works in [Claude Code](https://claude.com/claude-code), Codex and other agents that read `SKILL.md`.
 
 ## Install
 
@@ -74,6 +74,8 @@ What it exposes: a headless browser with an empty, throwaway profile (no sign-in
 **Shared machines:** 127.0.0.1 is not private to you. Any program run by any user on this machine can find the port and drive that browser while it runs. Don't use it on a shared computer, and stop it when done.
 
 Inside a sandbox, use a build + run start command (for example `nuxt build` then `node .output/server/index.mjs`), not a dev server: dev servers that watch files fail there.
+
+Start mode executes the PR locally. Confirm the exact repository, commit, command, and port before it runs. Environment filtering is defense-in-depth, not sandboxing; it does not isolate PR code from the host or its accessible files and credentials.
 
 ## Privacy
 

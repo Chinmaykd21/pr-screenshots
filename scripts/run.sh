@@ -28,16 +28,15 @@ without_secrets() {
 }
 
 if [ "${1:-}" = --without-secrets ]; then shift; without_secrets "$@"; fi
-# More than seven days; Bun expects seconds.
-BUN_MINIMUM_RELEASE_AGE=604801
+: "${PR_SCREENSHOTS_MINIMUM_RELEASE_AGE:?shoot.sh must export the package release-age policy}"
 
 install_deps() {
   [ -f package.json ] || { echo "no package.json: nothing to install"; return; }
   command -v bun > /dev/null || { echo "Bun is required for start-mode dependency installation" >&2; return 1; }
   if [ -f bun.lock ] || [ -f bun.lockb ]; then
-    bun install --frozen-lockfile --minimum-release-age="$BUN_MINIMUM_RELEASE_AGE"
+    bun install --frozen-lockfile --minimum-release-age="$PR_SCREENSHOTS_MINIMUM_RELEASE_AGE"
   else
-    bun install --minimum-release-age="$BUN_MINIMUM_RELEASE_AGE"
+    bun install --minimum-release-age="$PR_SCREENSHOTS_MINIMUM_RELEASE_AGE"
   fi
 }
 if [ "${1:-}" = --install ]; then install_deps; exit; fi

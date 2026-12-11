@@ -28,11 +28,11 @@ trap 'rm -rf "$WORK"' EXIT
 gh pr view "$PR" --repo "$REPO" --json body --jq .body | tr -d '\r' > "$WORK/old.md"
 
 if [ -n "$SHOW" ]; then
-  node "$HERE/update-section.cjs" show "$WORK/old.md"
+  bun "$HERE/update-section.cjs" show "$WORK/old.md"
   exit 0
 fi
 
-node "$HERE/update-section.cjs" replace "$WORK/old.md" "$FILE" "$HEADING" > "$WORK/new.md"
+bun "$HERE/update-section.cjs" replace "$WORK/old.md" "$FILE" "$HEADING" > "$WORK/new.md"
 
 if [ -n "$DRY" ]; then cat "$WORK/new.md"; exit 0; fi
 gh pr edit "$PR" --repo "$REPO" --body-file "$WORK/new.md" > /dev/null

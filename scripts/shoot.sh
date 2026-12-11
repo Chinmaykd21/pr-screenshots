@@ -13,8 +13,8 @@
 set -euo pipefail
 
 PW_VERSION="1.59.1"
-# More than seven days; Bun expects seconds.
-BUN_MINIMUM_RELEASE_AGE=604801
+# More than seven days; Bun expects seconds. run.sh receives this from the environment.
+export PR_SCREENSHOTS_MINIMUM_RELEASE_AGE=604801
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pr-screenshots"
 # Home not writable (sandbox): Bun's cache goes to the temp folder.
@@ -101,7 +101,7 @@ host_ok() {
     echo "fetching playwright-core@$PW_VERSION into $CACHE" >> "$OUT/run.log"
     command -v bun > /dev/null || { WHY_NOT_HOST="Bun is required to install playwright-core@$PW_VERSION"; return 1; }
     mkdir -p "$CACHE/pw-core-$PW_VERSION"
-    (cd "$CACHE/pw-core-$PW_VERSION" && bun add --minimum-release-age="$BUN_MINIMUM_RELEASE_AGE" --ignore-scripts --no-save "playwright-core@$PW_VERSION") >> "$OUT/run.log" 2>&1 || true
+    (cd "$CACHE/pw-core-$PW_VERSION" && bun add --minimum-release-age="$PR_SCREENSHOTS_MINIMUM_RELEASE_AGE" --ignore-scripts --no-save "playwright-core@$PW_VERSION") >> "$OUT/run.log" 2>&1 || true
     code=0; probe="$(clean node "$OUT/capture.cjs" --probe 2>&1)" || code=$?
   fi
   [ "$code" = 0 ] || { WHY_NOT_HOST="$(printf '%s' "$probe" | tail -1)"; return 1; }

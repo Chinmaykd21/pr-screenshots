@@ -1,6 +1,6 @@
 # pr-screenshots
 
-A user-invoked agent skill that adds before/after UI screenshots to an open pull request. It shoots real browser screens, uploads them to a secret gist, and writes one tool-owned screenshots block into the PR description. It confirms before start mode executes PR code and before writing to GitHub. Works in [Claude Code](https://claude.com/claude-code), Codex and other agents that read `SKILL.md`.
+A personal, user-invoked agent skill for adding real before/after UI screenshots to an open pull request. It uploads them to a secret gist and writes one tool-owned screenshots block into the PR description after confirmation. The shell workflow is portable across agents that can run `SKILL.md`; project-specific launch, auth, preview, and monorepo details are supplied for each run.
 
 > **Privacy and storage:** Screenshots are uploaded to an unlisted GitHub Gist and linked from the PR. Unlisted does not mean private—anyone with the link can view them without signing in. Do not capture secrets, personal data, customer data, or private application content. Gists may outlive the PR unless deleted separately.
 
@@ -52,7 +52,7 @@ Or invoke it directly: `/pr-screenshots` in Claude Code, `$pr-screenshots` in Co
 
 Links mode (you give before/after URLs) only opens those pages (http:// or https:// only).
 
-Start mode checks out the PR, runs `bun install` and the requested start command as you, and screenshots the local app. Dependency installs use Bun's frozen lockfile mode when available and reject packages published within the last 7 days. It compares against the branch the PR targets.
+Start mode checks out the PR, runs `bun install` and the supplied start command as you, and screenshots the local app. Dependency installs use Bun's frozen lockfile mode when available and reject packages published within the last 7 days. The command must honor `$PORT`; project-specific launch, auth, preview, and monorepo behavior stays outside the core workflow. It compares against the branch the PR targets.
 
 Secret environment variables are removed for those commands: tokens, keys and passwords (`GH_TOKEN`, `AWS_*`, anything with `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `CREDENTIAL`, ...), registry logins for npm, pnpm, yarn, bun and corepack (`NPM_TOKEN`, `npm_config__authToken`, `YARN_NPM_AUTH_TOKEN`, `BUN_AUTH_TOKEN`, ...), URLs with a password in them, and the SSH/GPG agent sockets (`SSH_AUTH_SOCK`, ...). The full list, and what is kept (`PATH`, `HOME`, `npm_config_registry`, ...), is in the `scripts/run.sh` header.
 

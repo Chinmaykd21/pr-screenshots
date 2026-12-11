@@ -1,14 +1,7 @@
-// Usage: node capture.cjs <before|after> <base-url>
-//        node capture.cjs --probe     (check that a Playwright library and a browser can be found)
-//        node capture.cjs --find-browser   (print the installed browser that would be used; for browser.sh)
-// Reads $OUT_DIR/spec.json, writes $OUT_DIR/<phase>-<name>.png: one browser screen at
-// the shot's viewport, as a visitor sees it, opened at the top or scrolled to the shot's area.
-// The "after" phase also writes summary.tsv (see writeSummary).
-//
-// Playwright library: the first of playwright, playwright-core, @playwright/test found from the
-// folders in $PW_SEARCH (the project, then the skill's cache), else the normal require path.
-// Browser: an open browser at $PW_BROWSER_URL (started by browser.sh), else $PW_EXECUTABLE, else
-// Playwright's own Chromium, else an installed Chrome, Chromium, Edge or Brave. Nothing is downloaded here.
+// Usage: node capture.cjs <before|after> <base-url> | --probe (library + browser found?) | --find-browser (for browser.sh)
+// Reads $OUT_DIR/spec.json; writes <phase>-<name>.png (one viewport screen, as a visitor sees it); "after" also writes summary.tsv.
+// Playwright only from $PW_SEARCH dirs' node_modules: no parents or global path, so a planted node_modules never runs.
+// Browser: $PW_BROWSER_URL (browser.sh), else $PW_EXECUTABLE, else Playwright's Chromium, else installed Chrome/Chromium/Edge/Brave.
 const fs = require('fs');
 const path = require('path');
 
@@ -17,8 +10,9 @@ const OUT = process.env.OUT_DIR;
 function loadPlaywright() {
   const dirs = (process.env.PW_SEARCH || '').split(path.delimiter).filter(Boolean);
   for (const name of ['playwright', 'playwright-core', '@playwright/test']) {
-    for (const dir of [...dirs, null]) {
-      try { return require(dir ? require.resolve(name, { paths: [dir] }) : name); } catch {}
+    for (const dir of dirs) {
+      const p = path.join(path.resolve(dir), 'node_modules', name);
+      if (fs.existsSync(path.join(p, 'package.json'))) { try { return require(p); } catch {} }
     }
   }
   return null;
@@ -46,10 +40,9 @@ function installedBrowsers() {
 
 async function launch(pw) {
   const { chromium } = pw;
-  // A browser already open outside the agent's sandbox: connect to it, never start one.
+  // Opened outside the sandbox: connect, never launch.
   const url = process.env.PW_BROWSER_URL;
   if (url) {
-    // Only a browser on this machine: pages and screenshots must never go to a remote browser.
     let u = null;
     try { u = new URL(url); } catch {}
     if (!u || !/^(https?|wss?):$/.test(u.protocol) || u.username || u.password || !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) {
@@ -59,12 +52,11 @@ async function launch(pw) {
       throw new Error(`could not connect to the browser at ${url} (start it with browser.sh start): ${String(e.message || e).split('\n')[0]}`);
     }
   }
-  // Codex's macOS sandbox makes every browser abort on start (macOS shows "quit unexpectedly").
+  // Codex's Seatbelt sandbox aborts any browser on start.
   if (process.env.CODEX_SANDBOX === 'seatbelt') throw new Error("the agent's sandbox cannot start a browser; use browser.sh start outside it and --browser-url");
   if (process.env.PW_EXECUTABLE) return { browser: await chromium.launch({ executablePath: process.env.PW_EXECUTABLE }), name: process.env.PW_EXECUTABLE };
   try { return { browser: await chromium.launch(), name: "Playwright's Chromium" }; } catch {}
-  // Only the first installed browser is tried. If it cannot start (for example inside an agent's
-  // sandbox), the others fail the same way, and each crash opens a "quit unexpectedly" dialog.
+  // Only the first: if it can't start, the rest fail too, each with a "quit unexpectedly" dialog.
   const p = installedBrowsers().find(b => fs.existsSync(b));
   if (!p) throw new Error('no browser found: install Google Chrome (or Chromium/Edge), or set PW_EXECUTABLE to one');
   try { return { browser: await chromium.launch({ executablePath: p }), name: p }; } catch (e) {
@@ -72,16 +64,14 @@ async function launch(pw) {
   }
 }
 
-// Dev servers draw their own tools on the page (Nuxt DevTools pill and its install prompt, Vue
-// inspector, Next.js indicator, Astro toolbar). A visitor never sees them, so they are hidden in
-// every shot: known selectors, plus any top-level element whose tag or id names dev tools.
+// Dev-server overlays a visitor never sees: hidden by selector, or any top-level element named like dev tools.
 const DEV_OVERLAYS = [
   '#nuxt-devtools-container', 'nuxt-devtools-frame', 'devframes-onboard', '#__vue-devtools-container__',
   '#__vue-inspector-container__', 'vue-inspector', 'nextjs-portal', '#__next-build-watcher',
   'astro-dev-toolbar', '#svelte-inspector-host',
 ];
 async function hideOverlays(page, extra) {
-  // `hide` (optional, per shot): selectors to remove, such as a cookie banner covering the change.
+  // `hide`: per-shot extra selectors, e.g. a cookie banner.
   const css = [...DEV_OVERLAYS, ...[].concat(extra || [])].join(',\n');
   await page.addStyleTag({ content: `${css} { display: none !important; }` }).catch(() => {});
   await page.evaluate(() => {
@@ -91,10 +81,7 @@ async function hideOverlays(page, extra) {
   }).catch(() => {});
 }
 
-// Load every picture before the shot. Pictures marked loading="lazy" are only fetched
-// once they sit near the screen, so a page opened at the top and shot whole (or a quick
-// scroll past them) shows an empty box where they belong: PR #346's footer logo was
-// never requested. Switch them to eager and wait until each one has arrived or failed.
+// Lazy images off-screen are never fetched and shoot blank (PR #346 footer logo): force eager and wait.
 async function settleImages(page) {
   await page.evaluate(async () => {
     const imgs = [...document.images];
@@ -108,9 +95,20 @@ async function settleImages(page) {
   return page.evaluate(() => [...document.images].filter(i => i.complete && i.naturalWidth === 0 && i.currentSrc).map(i => i.currentSrc));
 }
 
-// Wait for the network to go quiet, but not forever: dev servers and some sites keep a
-// connection busy (polling, event streams), so "quiet" may never come.
+// Capped: polling or event streams may keep the network busy forever.
+const LOAD_TIMEOUT = 30000;
 const settle = page => page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const siteOf = u => `${LOOPBACK.has(u.hostname) ? 'loopback' : u.hostname}:${u.port}`;
+function checkSameSite(page, requested) {
+  let now = null;
+  try { now = new URL(page.url()); } catch {}
+  if (!now || !/^https?:$/.test(now.protocol) || siteOf(now) !== siteOf(new URL(requested))) {
+    throw new Error(`page went to another site: ${page.url()} (asked for ${requested})`);
+  }
+}
+const isTimeout = e => /Timeout \d+ms exceeded/.test(String((e && e.message) || e));
 
 async function closeBrowser(browser) {
   await Promise.race([
@@ -129,17 +127,13 @@ function validateSpec(spec) {
     if (!Array.isArray(shot.viewport) || shot.viewport.length !== 2 || shot.viewport.some(n => typeof n !== 'number' || !Number.isFinite(n) || n <= 0)) {
       throw new Error(`shot ${shot.name} needs "viewport": [positive width, positive height]`);
     }
-    // A path stays on the page's own site: no other host, no file:// (an image could leak local files).
+    // Same site only: no other host, no file:// (could leak local files).
     if (shot.path !== undefined && (typeof shot.path !== 'string' || !/^\/(?![/\\])/.test(shot.path))) {
       throw new Error(`shot ${shot.name}: "path" must start with a single "/"`);
     }
   }
 }
 
-// After the "after" phase, write $OUT_DIR/summary.tsv, one line per shot:
-//   name<TAB>OUT/after-<name>.png<TAB>OUT/before-<name>.png
-//   name<TAB>OUT/after-<name>.png<TAB>BEFORE-MISSING<TAB>reason
-//   name<TAB>FAILED<TAB>reason   when there is no after picture
 function writeSummary(spec) {
   const read = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
   const flat = s => String(s).replace(/\s+/g, ' ');
@@ -176,6 +170,9 @@ async function probe() {
 
 async function main() {
   const [phase, baseUrl] = process.argv.slice(2);
+  let base = null;
+  try { base = new URL(baseUrl); } catch {}
+  if (!base || !/^https?:$/.test(base.protocol)) throw new Error(`only http:// or https:// URLs can be captured, not ${baseUrl}`);
   const pw = loadPlaywright();
   if (!pw) throw new Error('no Playwright library found');
   const spec = JSON.parse(fs.readFileSync(`${OUT}/spec.json`, 'utf8'));
@@ -183,12 +180,17 @@ async function main() {
   const { browser } = await launch(pw);
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(baseUrl);
 
-  // A dev server builds each page on its first visit and may reload it once while doing so.
-  // Visit each page once before any shot so the shots see the finished page.
+  // Warm-up: dev servers build (and may reload) a page on first visit. A timeout is not retried.
+  const timedOut = new Map();
   if (local) {
     const warm = await browser.newPage();
     for (const p of new Set(spec.shots.map(s => s.path || '/'))) {
-      await warm.goto(new URL(p, baseUrl).toString(), { waitUntil: 'load', timeout: 120000 }).catch(() => {});
+      const url = new URL(p, baseUrl).toString();
+      try {
+        await warm.goto(url, { waitUntil: 'load', timeout: LOAD_TIMEOUT });
+      } catch (e) {
+        if (isTimeout(e)) { timedOut.set(url, `page did not load within ${LOAD_TIMEOUT / 1000}s`); continue; }
+      }
       await settle(warm);
     }
     await warm.close();
@@ -203,8 +205,17 @@ async function main() {
     const note = { phase, url, viewport: [width, height], found: false };
     const file = `${OUT}/${phase}-${shot.name}.png`;
     try {
-      const res = await page.goto(url, { waitUntil: 'load', timeout: 120000 });
+      if (timedOut.has(url)) throw new Error(timedOut.get(url));
+      let res;
+      try {
+        res = await page.goto(url, { waitUntil: 'load', timeout: LOAD_TIMEOUT });
+      } catch (e) {
+        if (!isTimeout(e)) throw e;
+        timedOut.set(url, `page did not load within ${LOAD_TIMEOUT / 1000}s`);
+        throw new Error(timedOut.get(url));
+      }
       await settle(page);
+      checkSameSite(page, url);
       if (res && res.status() >= 400) throw new Error(`page returned HTTP ${res.status()}`);
       if (phase === 'after' && shot.waitForText) {
         await page.getByText(shot.waitForText).first().waitFor({ timeout: 60000 });
@@ -213,8 +224,8 @@ async function main() {
       await page.waitForTimeout(800);
       const broken = await settleImages(page);
       if (broken.length) note.brokenImages = broken;
+      checkSameSite(page, url);   // late redirect (meta refresh, script)
       if (shot.fullPage) {
-        // The whole page, top to bottom, for a side-by-side with a full-page mockup.
         await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
         note.found = true;
         note.fullPage = true;
@@ -230,14 +241,14 @@ async function main() {
           if (b.w > 0 && b.h > 0) boxes.push(b);
         }
         if (boxes.length) {
-          // One browser screen, exactly what a visitor sees: menu bar and all.
-          // Opens at the top of the page; scrolls only when the area starts below the first screen.
+          // One visitor screen; scroll only if the area starts below the first screen.
           const top = Math.min(...boxes.map(b => b.top));
           const y = top < height * 0.6 ? 0 : Math.max(0, Math.floor(top - height * 0.2));
           await page.evaluate(y => window.scrollTo(0, y), y);
           await page.waitForTimeout(500);
           await settleImages(page);
           await hideOverlays(page, shot.hide);
+          checkSameSite(page, url);
           await page.screenshot({ path: file, animations: 'disabled' });
           note.found = true;
           note.scrollY = y;
@@ -258,6 +269,7 @@ async function main() {
         note.error = original;
       }
     }
+    try { if (page.url() !== url) note.finalUrl = page.url(); } catch {}
     if (!note.found && phase === 'after') failures++;
     fs.writeFileSync(`${OUT}/${phase}-${shot.name}.json`, JSON.stringify(note, null, 2));
     console.log(`${phase} ${shot.name}: ${note.found ? 'ok' : note.error}`);

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Upload PNGs to this PR's secret gist (created on first use; never a public one) and print pinned raw URLs.
+# Upload PNGs to this PR's secret gist (created if missing) and print "round<TAB>N", then "file<TAB>url" (pinned raw) per image.
 # Usage: upload.sh --repo OWNER/NAME --pr N file.png [file.png ...]
-# Prints "round<TAB>N", then "file<TAB>url" per image.
 set -euo pipefail
 
 REPO="" PR=""
@@ -26,7 +25,7 @@ DESC="PR screenshots: $REPO#$PR"
 USER_LOGIN="$(gh api user --jq .login)"
 ID="$(gh api --paginate /gists --jq '.[] | select(.public == false) | [.id, .description] | @tsv' | awk -F'\t' -v d="$DESC" '$2 == d { print $1; exit }')"
 
-WORK="$(mktemp -d /tmp/pr-shots-gist.XXXXXX)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/pr-shots-gist.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 if [ -z "$ID" ]; then

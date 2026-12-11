@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Start mode, called by shoot.sh.
-#   run.sh --detect DIR              print package manager: bun, pnpm, yarn, yarn-berry, npm or none
 #   run.sh --without-secrets CMD...  run CMD without secret variables
 #   run.sh                           install, start, shoot "before"; fresh HEAD copy, shoot "after"
 # Env: OUT_DIR, APP_DIR (fork-point code), HEAD_ARCHIVE (HEAD tar), START_CMD, APP_PORT, START_TIMEOUT (s), ENV_FILE (optional).
@@ -10,20 +9,6 @@
 #   Only ENV_FILE vars come back, for the app. Files (~/.npmrc, ~/.netrc, gh login) stay readable.
 set -euo pipefail
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # it cd's before calling itself
-
-detect_pm() {
-  local d="$1" pm="" major=""
-  [ -f "$d/package.json" ] || { echo none; return; }
-  read -r pm major < <(sed -nE 's/.*"packageManager"[[:space:]]*:[[:space:]]*"([a-z]+)@([0-9]+).*/\1 \2/p' "$d/package.json" | head -1; echo)
-  if [ -z "$pm" ]; then
-    if [ -f "$d/bun.lock" ] || [ -f "$d/bun.lockb" ]; then pm=bun
-    elif [ -f "$d/pnpm-lock.yaml" ]; then pm=pnpm
-    elif [ -f "$d/yarn.lock" ]; then pm=yarn
-    else pm=npm; fi
-  fi
-  if [ "$pm" = yarn ] && { [ -f "$d/.yarnrc.yml" ] || [ "${major:-1}" -ge 2 ]; }; then pm=yarn-berry; fi
-  echo "$pm"
-}
 
 SECRET_NAMES='TOKEN($|_|S($|_))|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|(^|_)KEYS?($|_)|(^|_)PASS($|_)|(^|_)AUTH($|_|TOKEN|IDENT)|(^|_)PAT$|^AWS_|^COREPACK_NPM_|^npm_config_(username|email)$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^(GIT|SSH|SUDO)_ASKPASS$|^VSCODE_GIT_(IPC_HANDLE|ASKPASS_)|^KRB5CCNAME$'
 URL_WITH_PASSWORD='[A-Za-z][A-Za-z0-9+.-]*://[^/@[:space:]]+:[^/@[:space:]]*@'
@@ -43,23 +28,17 @@ without_secrets() {
 }
 
 if [ "${1:-}" = --without-secrets ]; then shift; without_secrets "$@"; fi
-if [ "${1:-}" = --detect ]; then
-  [ -n "${2:-}" ] || { echo "--detect needs a directory" >&2; exit 2; }
-  detect_pm "$2"; exit 0
-fi
-
-
-tool() { if command -v "$1" > /dev/null; then echo "$1"; else echo "corepack $1"; fi; }
+# More than seven days; Bun expects seconds.
+BUN_MINIMUM_RELEASE_AGE=604801
 
 install_deps() {
-  case "$(detect_pm .)" in
-    none) echo "no package.json: nothing to install" ;;
-    bun) if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; else bun install; fi ;;
-    pnpm) if [ -f pnpm-lock.yaml ]; then $(tool pnpm) install --frozen-lockfile; else $(tool pnpm) install; fi ;;
-    yarn) if [ -f yarn.lock ]; then $(tool yarn) install --frozen-lockfile; else $(tool yarn) install; fi ;;
-    yarn-berry) if [ -f yarn.lock ]; then $(tool yarn) install --immutable; else $(tool yarn) install; fi ;;
-    npm) if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi ;;
-  esac
+  [ -f package.json ] || { echo "no package.json: nothing to install"; return; }
+  command -v bun > /dev/null || { echo "Bun is required for start-mode dependency installation" >&2; return 1; }
+  if [ -f bun.lock ] || [ -f bun.lockb ]; then
+    bun install --frozen-lockfile --minimum-release-age="$BUN_MINIMUM_RELEASE_AGE"
+  else
+    bun install --minimum-release-age="$BUN_MINIMUM_RELEASE_AGE"
+  fi
 }
 if [ "${1:-}" = --install ]; then install_deps; exit; fi
 

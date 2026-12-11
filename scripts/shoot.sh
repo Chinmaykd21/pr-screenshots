@@ -13,16 +13,17 @@
 set -euo pipefail
 
 PW_VERSION="1.59.1"
+# More than seven days; Bun expects seconds.
+BUN_MINIMUM_RELEASE_AGE=604801
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pr-screenshots"
-# Home not writable (sandbox): this and the package managers' caches go to the temp folder.
+# Home not writable (sandbox): Bun's cache goes to the temp folder.
 if ! { mkdir -p "$CACHE" && [ -w "$CACHE" ]; } 2> /dev/null; then
   # Private per user: code loads from here.
   CACHE="${TMPDIR:-/tmp}"; CACHE="${CACHE%/}/pr-screenshots-cache-$(id -u)"
   mkdir -m 700 -p "$CACHE"
   [ -d "$CACHE" ] && [ ! -L "$CACHE" ] && [ -O "$CACHE" ] || { echo "$CACHE is not this user's own folder; remove it or set TMPDIR" >&2; exit 1; }
-  export BUN_INSTALL_CACHE_DIR="$CACHE/bun" npm_config_cache="$CACHE/npm" YARN_CACHE_FOLDER="$CACHE/yarn" \
-    npm_config_store_dir="$CACHE/pnpm-store" COREPACK_HOME="$CACHE/corepack"
+  export BUN_INSTALL_CACHE_DIR="$CACHE/bun" COREPACK_HOME="$CACHE/corepack"
 fi
 OUT="" BEFORE_URL="" AFTER_URL="" REPO="" BASE="" HEAD="" START="" PORT="" ENV_FILE="" TIMEOUT=600 BROWSER_URL=""
 
@@ -98,23 +99,15 @@ host_ok() {
   probe="$(clean node "$OUT/capture.cjs" --probe 2>&1)" || code=$?
   if [ "$code" = 3 ]; then
     echo "fetching playwright-core@$PW_VERSION into $CACHE" >> "$OUT/run.log"
+    command -v bun > /dev/null || { WHY_NOT_HOST="Bun is required to install playwright-core@$PW_VERSION"; return 1; }
     mkdir -p "$CACHE/pw-core-$PW_VERSION"
-    if command -v npm > /dev/null; then
-      npm install --prefix "$CACHE/pw-core-$PW_VERSION" --cache "$CACHE/npm" --no-audit --no-fund --no-save --ignore-scripts "playwright-core@$PW_VERSION" >> "$OUT/run.log" 2>&1 || true
-    elif command -v bun > /dev/null; then
-      (cd "$CACHE/pw-core-$PW_VERSION" && bun add "playwright-core@$PW_VERSION") >> "$OUT/run.log" 2>&1 || true
-    fi
+    (cd "$CACHE/pw-core-$PW_VERSION" && bun add --minimum-release-age="$BUN_MINIMUM_RELEASE_AGE" --ignore-scripts --no-save "playwright-core@$PW_VERSION") >> "$OUT/run.log" 2>&1 || true
     code=0; probe="$(clean node "$OUT/capture.cjs" --probe 2>&1)" || code=$?
   fi
   [ "$code" = 0 ] || { WHY_NOT_HOST="$(printf '%s' "$probe" | tail -1)"; return 1; }
   BROWSER="$(printf '%s' "$probe" | tail -1 | cut -f2)"
   if [ -n "$REPO" ]; then
-    local pm; pm="$(bash "$OUT/run.sh" --detect "$REPO")"
-    case "$pm" in
-      bun) command -v bun > /dev/null || { WHY_NOT_HOST="this project uses bun, which is not installed"; return 1; } ;;
-      pnpm|yarn|yarn-berry) command -v "${pm%-berry}" > /dev/null || command -v corepack > /dev/null || { WHY_NOT_HOST="this project uses ${pm%-berry}, which is not installed"; return 1; } ;;
-      npm) command -v npm > /dev/null || { WHY_NOT_HOST="npm is not installed"; return 1; } ;;
-    esac
+    command -v bun > /dev/null || { WHY_NOT_HOST="Bun is required for start-mode dependency installation"; return 1; }
     command -v curl > /dev/null || { WHY_NOT_HOST="curl is not installed"; return 1; }
   fi
 }

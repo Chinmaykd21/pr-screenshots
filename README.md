@@ -38,7 +38,7 @@ Images already uploaded stay in your secret gists ("PR screenshots: ..."); delet
 
 ## Requirements
 
-`bash`, `git`, `curl`, `gh` (signed in with the `gist` scope), Node.js, and Chrome/Chromium/Edge/Brave. If something is missing, the PR says the screenshots were not captured and why.
+`bash`, `git`, `curl`, `gh` (signed in with the `gist` scope), Bun, Node.js, and Chrome/Chromium/Edge/Brave. If something is missing, the PR says the screenshots were not captured and why.
 
 ## Usage
 
@@ -50,7 +50,7 @@ Or invoke it directly: `/pr-screenshots` in Claude Code, `$pr-screenshots` in Co
 
 Links mode (you give before/after URLs) only opens those pages (http:// or https:// only).
 
-Start mode checks out the PR, runs its install and start commands as you (just like `npm install` and `npm run dev` on a checkout), and screenshots the local app. It compares against the branch the PR targets.
+Start mode checks out the PR, runs `bun install` and the requested start command as you, and screenshots the local app. Dependency installs use Bun's frozen lockfile mode when available and reject packages published within the last 7 days. It compares against the branch the PR targets.
 
 Secret environment variables are removed for those commands: tokens, keys and passwords (`GH_TOKEN`, `AWS_*`, anything with `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `CREDENTIAL`, ...), registry logins for npm, pnpm, yarn, bun and corepack (`NPM_TOKEN`, `npm_config__authToken`, `YARN_NPM_AUTH_TOKEN`, `BUN_AUTH_TOKEN`, ...), URLs with a password in them, and the SSH/GPG agent sockets (`SSH_AUTH_SOCK`, ...). The full list, and what is kept (`PATH`, `HOME`, `npm_config_registry`, ...), is in the `scripts/run.sh` header.
 

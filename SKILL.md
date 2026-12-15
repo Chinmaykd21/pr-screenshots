@@ -24,11 +24,9 @@ Use this personal-first workflow to add real before/after browser screens to an 
 - Screenshots belong in the PR description, never a comment. Each round replaces the screenshots section. Use the round number printed by `upload.sh`; never count it yourself.
 - Run one capture at a time on a machine, and stop only the `shoot.sh` process (which cleans up the app and browser it started). Never kill an unrelated process.
 
-Scripts live in `scripts/` beside this file. Set `SKILL_DIR` to this folder and read each script's header for its flags and output. The workflow needs `bash`, `git`, `curl`, authenticated `gh` with gist scope, Bun, Node, a Chrome-family browser, network access, and a free local port. Start-mode installs use Bun and reject packages published within the last 7 days. Missing prerequisites produce a `FAILED` result; report that result rather than silently improvising.
+Scripts live in `scripts/` beside this file. Set `SKILL_DIR` to this folder and read each script's header for its flags and output. The workflow needs `bash`, `git`, `curl`, authenticated `gh` with gist scope, Node, a Chrome-family browser, network access, and a free local port; start mode additionally needs Bun and the project's package manager. Start-mode installs use Bun and reject packages published within the last 7 days. Missing prerequisites produce a `FAILED` result; report that result rather than silently improvising.
 
 The workflow works in agents that can run shell commands, including Claude Code and Codex. Environment filtering in start mode is defense-in-depth, not sandboxing or isolation from the host. In a sandboxed agent, ask for the required network and browser access before starting. Run one capture at a time and never kill processes this run did not start.
-
-Scripts live in `scripts/` beside this file. Set `SKILL_DIR` to this folder and read each script's header for its flags and output. The workflow needs `bash`, `git`, `curl`, authenticated `gh` with gist scope, Node, a Chrome-family browser, network access, a free local port, and (in start mode) the project's package manager. Missing prerequisites produce a `FAILED` result; report that result rather than silently improvising.
 
 ## Inputs and adapters
 
@@ -77,8 +75,11 @@ Omit `--before-url` for an after-only shot. If the caller requests links but giv
 ```bash
 git fetch
 BASE=$(gh pr view N --json baseRefName -q .baseRefName)
+PR_HEAD=$(gh pr view N --json headRefOid -q .headRefOid)
+LOCAL_HEAD=$(git rev-parse HEAD)
+[ "$LOCAL_HEAD" = "$PR_HEAD" ] || { echo "start-mode HEAD mismatch: local $LOCAL_HEAD, PR $PR_HEAD" >&2; exit 1; }
 bash "$SKILL_DIR"/scripts/shoot.sh \
-  --out "$OUT" --repo "$PWD" --base "origin/$BASE" --head HEAD \
+  --out "$OUT" --repo "$PWD" --base "origin/$BASE" --head "$LOCAL_HEAD" \
   --start 'PROJECT_COMMAND_USING_$PORT' --port PORT
 ```
 

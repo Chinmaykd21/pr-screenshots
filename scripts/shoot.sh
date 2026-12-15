@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Before/after screenshots, one image each (labels go in the PR text, never the image).
 # Links mode:  shoot.sh --out DIR [--before-url URL] --after-url URL   (http(s) only)
-# Start mode:  shoot.sh --out DIR --repo DIR --base REF --head REF --start CMD --port N [--env-file FILE] [--timeout SECONDS]
+# Start mode:  shoot.sh --out DIR --repo DIR --base REF --head REF --start CMD --port N [--env-file FILE] [--storage-state FILE] [--timeout SECONDS]
 # Either:      [--browser-url URL] use a browser from browser.sh (127.0.0.1, localhost or [::1] only)
 # --out: a fresh mktemp -d holding only spec.json (not /, home or in a git repo); marked as ours, reruns replace its images and app copies.
 # Browser: installed Chrome/Chromium/Edge/Brave (PW_EXECUTABLE overrides); Playwright from --repo, else playwright-core in the skill cache.
 # Start mode: shoots merge-base(BASE, HEAD), then a fresh HEAD copy (reinstalls only if package.json/lockfile changed). PORT is exported
-#   (put '$PORT' in --start). Install, app and capture.cjs run without secret variables (run.sh header); --env-file vars reach the app only.
+#   (put '$PORT' in --start). Install and app run without secret variables (run.sh header); --env-file vars reach the app only. --storage-state is read by capture.cjs only.
 # Output: "RUNNER<TAB>host (browser)", then per shot one of
 #   name<TAB>after.png<TAB>before.png | name<TAB>after.png<TAB>BEFORE-MISSING<TAB>reason | name<TAB>FAILED<TAB>reason (also DIR/after-<name>.json)
 # or one "FAILED<TAB>reason" line (also last in DIR/run.log; argument errors exit 2). Exit 0 if any image was made.
@@ -25,16 +25,16 @@ if ! { mkdir -p "$CACHE" && [ -w "$CACHE" ]; } 2> /dev/null; then
   [ -d "$CACHE" ] && [ ! -L "$CACHE" ] && [ -O "$CACHE" ] || { echo "$CACHE is not this user's own folder; remove it or set TMPDIR" >&2; exit 1; }
   export BUN_INSTALL_CACHE_DIR="$CACHE/bun" COREPACK_HOME="$CACHE/corepack"
 fi
-OUT="" BEFORE_URL="" AFTER_URL="" REPO="" BASE="" HEAD="" START="" PORT="" ENV_FILE="" TIMEOUT=600 BROWSER_URL=""
+OUT="" BEFORE_URL="" AFTER_URL="" REPO="" BASE="" HEAD="" START="" PORT="" ENV_FILE="" STORAGE_STATE="" TIMEOUT=600 BROWSER_URL=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out|--before-url|--after-url|--repo|--base|--head|--start|--port|--env-file|--timeout|--browser-url)
+    --out|--before-url|--after-url|--repo|--base|--head|--start|--port|--env-file|--storage-state|--timeout|--browser-url)
       [ -n "${2:-}" ] || { echo "$1 needs a value" >&2; exit 2; }
       case "$1" in
         --out) OUT="$2" ;; --before-url) BEFORE_URL="$2" ;; --after-url) AFTER_URL="$2" ;;
         --repo) REPO="$2" ;; --base) BASE="$2" ;; --head) HEAD="$2" ;; --start) START="$2" ;;
-        --port) PORT="$2" ;; --env-file) ENV_FILE="$2" ;; --timeout) TIMEOUT="$2" ;; --browser-url) BROWSER_URL="$2" ;;
+        --port) PORT="$2" ;; --env-file) ENV_FILE="$2" ;; --storage-state) STORAGE_STATE="$2" ;; --timeout) TIMEOUT="$2" ;; --browser-url) BROWSER_URL="$2" ;;
       esac
       shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -76,6 +76,13 @@ cp "$HERE/capture.cjs" "$HERE/run.sh" "$OUT/"
 rm -f "$OUT"/server.pid "$OUT"/summary.tsv "$OUT"/before-*.png "$OUT"/after-*.png "$OUT"/before-*.json "$OUT"/after-*.json
 : > "$OUT/run.log"
 clean() { bash "$OUT/run.sh" --without-secrets "$@"; }
+capture() {
+  if [ -n "$STORAGE_STATE" ]; then
+    clean env PW_STORAGE_STATE="$STORAGE_STATE" node "$OUT/capture.cjs" "$@"
+  else
+    clean node "$OUT/capture.cjs" "$@"
+  fi
+}
 fail() { printf 'FAILED\t%s\n' "$1" | tee -a "$OUT/run.log"; exit 1; }
 
 WHY_NOT_HOST="" BROWSER=""
@@ -135,12 +142,14 @@ set -m
 if [ -n "$REPO" ]; then
   rm -rf "$OUT/app" "$OUT/app-after" && mkdir -p "$OUT/app"
   git -C "$REPO" archive "$FORK" | tar -x -C "$OUT/app"
+  START_ARGS=()
+  [ -z "$STORAGE_STATE" ] || START_ARGS=(--storage-state "$STORAGE_STATE")
   APP_DIR="$OUT/app" HEAD_ARCHIVE="$OUT/head.tar" START_CMD="$START" APP_PORT="$PORT" START_TIMEOUT="$TIMEOUT" ENV_FILE="$ENV_FILE" \
-    bash "$OUT/run.sh" >> "$OUT/run.log" 2>&1 &
+    bash "$OUT/run.sh" "${START_ARGS[@]}" >> "$OUT/run.log" 2>&1 &
 else
   {
-    [ -z "$BEFORE_URL" ] || clean node "$OUT/capture.cjs" before "$BEFORE_URL"
-    clean node "$OUT/capture.cjs" after "$AFTER_URL"
+    [ -z "$BEFORE_URL" ] || capture before "$BEFORE_URL"
+    capture after "$AFTER_URL"
   } >> "$OUT/run.log" 2>&1 &
 fi
 CHILD=$!

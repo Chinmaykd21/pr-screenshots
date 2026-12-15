@@ -82,6 +82,8 @@ bash "$SKILL_DIR"/scripts/shoot.sh \
   --start 'PROJECT_COMMAND_USING_$PORT' --port PORT
 ```
 
+For a page that needs an existing browser session, optionally pass `--storage-state FILE`. The file is read-only, must contain cookies only (no origins or local storage), and is applied to each fresh shot context; the workflow does not perform login logic or pass the file to install or start commands.
+
 Without a PR, resolve the repository default branch with `gh repo view --json defaultBranchRef -q .defaultBranchRef.name`; never assume `main`. In a monorepo, make the supplied command enter or select the one app being captured. Use a free port from 1024-65535 and make the command honor `$PORT`; the run stops if the app listens elsewhere. Prefer a build plus preview command when a dev server cannot run in the environment. Use `--env-file` only when the app needs an intentional runtime secret; it does not provide secrets to install.
 
 Start mode may take several minutes. Run it in the background when possible, inspect `$OUT/run.log`, and allow the default 600-second readiness timeout or pass a smaller `--timeout` when appropriate. Stop a background run by sending `SIGTERM` to `shoot.sh`; it stops only the app and browser it started. Read the tab-separated output documented in the `shoot.sh` header. `BEFORE-MISSING` with “not on the page before this change” is a valid after-only result; “could not be loaded” is a problem to fix. On `FAILED`, read the run, install, and server logs before deciding whether to reshoot or report failure.

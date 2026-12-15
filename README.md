@@ -54,6 +54,8 @@ Links mode (you give before/after URLs) only opens those pages (http:// or https
 
 Start mode checks out the PR, runs `bun install` and the supplied start command as you, and screenshots the local app. Dependency installs use Bun's frozen lockfile mode when available and reject packages published within the last 7 days. The command must honor `$PORT`; project-specific launch, auth, preview, and monorepo behavior stays outside the core workflow. It compares against the branch the PR targets.
 
+Pass `--storage-state FILE` when a page needs an existing session. The read-only Playwright state must contain cookies only; it is applied to each fresh screenshot context, with no login logic, file copy, app-install/start access, or upload of the state file.
+
 Secret environment variables are removed for those commands: tokens, keys and passwords (`GH_TOKEN`, `AWS_*`, anything with `TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `CREDENTIAL`, ...), registry logins for npm, pnpm, yarn, bun and corepack (`NPM_TOKEN`, `npm_config__authToken`, `YARN_NPM_AUTH_TOKEN`, `BUN_AUTH_TOKEN`, ...), URLs with a password in them, and the SSH/GPG agent sockets (`SSH_AUTH_SOCK`, ...). The full list, and what is kept (`PATH`, `HOME`, `npm_config_registry`, ...), is in the `scripts/run.sh` header.
 
 - `--env-file` is the one way to pass any of them on purpose; its values reach the app, not the install. A project that installs from a private registry therefore fails to install in start mode; use links mode for it.

@@ -3,6 +3,7 @@
 #   run.sh --without-secrets CMD...  run CMD without secret variables
 #   run.sh                           install, start, shoot "before"; fresh HEAD copy, shoot "after"
 # Env: OUT_DIR, APP_DIR (fork-point code), HEAD_ARCHIVE (HEAD tar), START_CMD, APP_PORT, START_TIMEOUT (s), ENV_FILE (optional).
+# Arg: --storage-state FILE is kept in this shell and passed only to capture.cjs; it never reaches install or app commands.
 # Secrets stripped from install, app and browser driver: names matching SECRET_NAMES (case-insensitive; e.g. STRIPE_KEY,
 #   DB_PASS, *_authToken, SSH_AUTH_SOCK), and any value that is a URL with a password. Kept on purpose: PATH, HOME, USER,
 #   SHELL, TMPDIR, LANG, TERM, CI, NODE_ENV, PORT, npm_config_* (incl. registry), GIT_AUTHOR_*, XAUTHORITY, TOKENIZERS_*, *_OAUTH.
@@ -10,7 +11,14 @@
 set -euo pipefail
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"   # it cd's before calling itself
 
-SECRET_NAMES='TOKEN($|_|S($|_))|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|(^|_)KEYS?($|_)|(^|_)PASS($|_)|(^|_)AUTH($|_|TOKEN|IDENT)|(^|_)PAT$|^AWS_|^COREPACK_NPM_|^npm_config_(username|email)$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^(GIT|SSH|SUDO)_ASKPASS$|^VSCODE_GIT_(IPC_HANDLE|ASKPASS_)|^KRB5CCNAME$'
+STORAGE_STATE=""
+if [ "${1:-}" = --storage-state ]; then
+  [ -n "${2:-}" ] || { echo "--storage-state needs a value" >&2; exit 2; }
+  STORAGE_STATE="$2"
+  shift 2
+fi
+
+SECRET_NAMES='TOKEN($|_|S($|_))|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|(^|_)KEYS?($|_)|(^|_)PASS($|_)|(^|_)AUTH($|_|TOKEN|IDENT)|(^|_)PAT$|^AWS_|^COREPACK_NPM_|^npm_config_(username|email)$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^(GIT|SSH|SUDO)_ASKPASS$|^VSCODE_GIT_(IPC_HANDLE|ASKPASS_)|^KRB5CCNAME$|^PW_STORAGE_STATE$'
 URL_WITH_PASSWORD='[A-Za-z][A-Za-z0-9+.-]*://[^/@[:space:]]+:[^/@[:space:]]*@'
 secret_vars() {
   local v
@@ -114,6 +122,14 @@ stop_app() {
   rm -f "$OUT_DIR/server.pid"
   for _ in $(seq 1 15); do port_busy || return 0; sleep 1; done
 }
+capture_phase() {
+  local phase="$1"
+  if [ -n "$STORAGE_STATE" ]; then
+    without_secrets env PW_STORAGE_STATE="$STORAGE_STATE" node "$OUT_DIR/capture.cjs" "$phase" "http://localhost:$APP_PORT"
+  else
+    without_secrets node "$OUT_DIR/capture.cjs" "$phase" "http://localhost:$APP_PORT"
+  fi
+}
 trap stop_app EXIT
 trap 'exit 130' INT TERM
 
@@ -128,7 +144,7 @@ PORTS_BEFORE="$(listening_ports)"
 
 ( without_secrets bash "$SELF" --install ) > "$OUT_DIR/install-before.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-before.log"); see install-before.log"; exit 1; }
 start_app before
-( without_secrets node "$OUT_DIR/capture.cjs" before "http://localhost:$APP_PORT" ) || true
+( capture_phase before ) || true
 stop_app
 
 AFTER_APP_DIR="$OUT_DIR/app-after"
@@ -147,5 +163,5 @@ if grep -qE '^diff --git a/(.*/)?(package\.json|pnpm-lock\.yaml|yarn\.lock|packa
   ( without_secrets bash "$SELF" --install ) > "$OUT_DIR/install-after.log" 2>&1 || { echo "install failed: $(tail -1 "$OUT_DIR/install-after.log"); see install-after.log"; exit 1; }
 fi
 start_app after
-( without_secrets node "$OUT_DIR/capture.cjs" after "http://localhost:$APP_PORT" )
+( capture_phase after )
 stop_app

@@ -2,6 +2,7 @@
 // Reads $OUT_DIR/spec.json; writes <phase>-<name>.png (one viewport screen, as a visitor sees it); "after" also writes summary.tsv.
 // Playwright only from $PW_SEARCH dirs' node_modules: no parents or global path, so a planted node_modules never runs.
 // Browser: $PW_BROWSER_URL (browser.sh), else $PW_EXECUTABLE, else Playwright's Chromium, else installed Chrome/Chromium/Edge/Brave.
+// $PW_STORAGE_STATE is read-only and must contain cookies only; it is never passed to the app.
 const fs = require('fs');
 const path = require('path');
 
@@ -16,6 +17,34 @@ function loadPlaywright() {
     }
   }
   return null;
+}
+
+const COOKIE_KEYS = new Set(['name', 'value', 'url', 'domain', 'path', 'expires', 'httpOnly', 'secure', 'sameSite', 'partitionKey']);
+const STORAGE_STATE_ERROR = 'invalid storage state: expected JSON containing cookies only';
+
+function loadStorageState(file) {
+  if (!file) return undefined;
+  let state;
+  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error(STORAGE_STATE_ERROR); }
+  const cookies = state && typeof state === 'object' && !Array.isArray(state) && Array.isArray(state.cookies)
+    ? state.cookies
+    : null;
+  if (!cookies || Object.keys(state).some(key => key !== 'cookies')) throw new Error(STORAGE_STATE_ERROR);
+  for (const cookie of cookies) {
+    if (!cookie || typeof cookie !== 'object' || Array.isArray(cookie)
+      || typeof cookie.name !== 'string' || typeof cookie.value !== 'string'
+      || Object.keys(cookie).some(key => !COOKIE_KEYS.has(key))) throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.url !== undefined && (typeof cookie.url !== 'string' || !/^https?:\/\/[^/\s]+/i.test(cookie.url))) throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.domain !== undefined && (typeof cookie.domain !== 'string' || !cookie.domain)) throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.path !== undefined && typeof cookie.path !== 'string') throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.expires !== undefined && (typeof cookie.expires !== 'number' || !Number.isFinite(cookie.expires))) throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.httpOnly !== undefined && typeof cookie.httpOnly !== 'boolean') throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.secure !== undefined && typeof cookie.secure !== 'boolean') throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.sameSite !== undefined && !['Strict', 'Lax', 'None'].includes(cookie.sameSite)) throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.partitionKey !== undefined && typeof cookie.partitionKey !== 'string') throw new Error(STORAGE_STATE_ERROR);
+    if (cookie.url === undefined && cookie.domain === undefined) throw new Error(STORAGE_STATE_ERROR);
+  }
+  return { cookies };
 }
 
 function installedBrowsers() {
@@ -178,6 +207,7 @@ async function main() {
   if (!pw) throw new Error('no Playwright library found');
   const spec = JSON.parse(fs.readFileSync(`${OUT}/spec.json`, 'utf8'));
   validateSpec(spec);
+  const storageState = loadStorageState(process.env.PW_STORAGE_STATE);
   const { browser } = await launch(pw);
   const local = isLoopbackHost(base.hostname);
 
@@ -202,7 +232,12 @@ async function main() {
     const [width, height] = shot.viewport;
     const areas = [].concat(shot.area || []);
     const url = new URL(shot.path || '/', baseUrl).toString();
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: shot.scale || 1 });
+    const context = await browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor: shot.scale || 1,
+      ...(storageState ? { storageState } : {}),
+    });
+    const page = await context.newPage();
     const note = { phase, url, viewport: [width, height], found: false };
     const file = `${OUT}/${phase}-${shot.name}.png`;
     try {
@@ -274,7 +309,7 @@ async function main() {
     if (!note.found && phase === 'after') failures++;
     fs.writeFileSync(`${OUT}/${phase}-${shot.name}.json`, JSON.stringify(note, null, 2));
     console.log(`${phase} ${shot.name}: ${note.found ? 'ok' : note.error}`);
-    await page.close();
+    await context.close();
   }
   await closeBrowser(browser);
   if (phase === 'after') writeSummary(spec);
